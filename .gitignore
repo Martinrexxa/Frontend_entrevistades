@@ -2,5 +2,6 @@ node_modules
 dist
 .env
 .env.*
+!.env.example
 .codex-step1form-backup.txt
 scratch_test.txt
