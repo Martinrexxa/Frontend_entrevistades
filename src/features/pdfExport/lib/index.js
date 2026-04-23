@@ -1,6 +1,12 @@
 import { jsPDF } from "jspdf";
 import logoIzq from "../../../assets/logo-salesianos.png";
 import logoDer from "../../../assets/logo-salesiano.png";
+import {
+  NIVEL_ACADEMICO_OPTIONS,
+  getOptionLabel,
+  normalizeVinculacionValue,
+  pickFirstFilled,
+} from "../../../shared/lib/entrevistaCatalogs";
 
 // ─── Utilidades ────────────────────────────────────────────────────────────────
 const hasValue = (v) => v !== undefined && v !== null && String(v).trim() !== '';
@@ -10,7 +16,9 @@ const pick = (data, keys) => {
 };
 
 function buildObraFlags(data) {
-  const v = pick(data, ['vinculacion']).toLowerCase();
+  const v = normalizeVinculacionValue(
+    pickFirstFilled(data.vinculacion, data.vinculacion_codigo, data.vinculacion_label, data.vinculacion_nombre)
+  ).toLowerCase();
   return {
     Exalumno:         v === 'exalumno',
     Oratorio:         v === 'oratorio',
@@ -22,12 +30,7 @@ function buildObraFlags(data) {
 
 function buildNivelLabel(nivel, duracion, tipo) {
   if (!nivel) return '';
-  const map = {
-    primaria: 'Educación primaria', bachillerato: 'Bachillerato', 'Técnico': 'Técnico',
-    universitario: 'Universitario', licenciatura: 'Licenciatura', maestria: 'Maestría',
-    ingenieria: 'Ingeniería', doctorado: 'Doctorado', otros: 'Otros', ninguno: 'Ninguno/No aplica',
-  };
-  let l = map[nivel] || nivel;
+  let l = getOptionLabel(NIVEL_ACADEMICO_OPTIONS, nivel, nivel);
   if (tipo)     l += ` en ${tipo}`;
   if (duracion) l += ` (${duracion} años)`;
   return l;
@@ -50,8 +53,10 @@ function buildTelefonosLabel(data) {
 // flagKey   → key que guarda "Si" o "No"
 // detailKey → key que guarda el texto de detalle (solo cuando es "Si")
 function yesNoDetail(data, flagKey, detailKey) {
-  const flag   = pick(data, [flagKey]);
-  const detail = detailKey ? pick(data, [detailKey]) : '';
+  const flagKeys = Array.isArray(flagKey) ? flagKey : [flagKey];
+  const detailKeys = Array.isArray(detailKey) ? detailKey : detailKey ? [detailKey] : [];
+  const flag   = pick(data, flagKeys);
+  const detail = detailKeys.length > 0 ? pick(data, detailKeys) : '';
   if (!flag) return '';
   if (flag === 'Si' || flag === 'Sí') return detail ? `Sí – ${detail}` : 'Sí';
   return 'No';
@@ -83,7 +88,7 @@ function getInfo(data = {}) {
     apellido:      pick(data, ['apellidos', 'apellido']),
     sexo:          pick(data, ['sexo']),
     edad:          pick(data, ['edad']),
-    entrevistado,
+    entrevistado:  entrevistado || pick(data, ['entrevistado', 'entrevistados_texto', 'nombre_estudiante']),
     parentesco,
     nivelMadre:    buildNivelLabel(pick(data, ['nivel_madre']), pick(data, ['duracion_madre']), pick(data, ['tipo_madre'])),
     nivelPadre:    buildNivelLabel(pick(data, ['nivel_padre']), pick(data, ['duracion_padre']), pick(data, ['tipo_padre'])),
@@ -108,7 +113,11 @@ function getInfo(data = {}) {
 
     // ANTES: pick(data, ['dificultades'])  ← solo mostraba si había detalle, nunca "No"
     // AHORA: lee "otra_institucion" (Sí/No) + "dificultades" (detalle cuando es Sí)
-    q12: yesNoDetail(data, 'otra_institucion', 'dificultades'),
+    q12: yesNoDetail(
+      data,
+      ['otra_institucion_salesiana', 'otra_institucion'],
+      ['institucion_salesiana_especificar', 'institucion_salesiana', 'dificultades']
+    ),
 
     q13: pick(data, ['estudiante_descr']),
 
@@ -331,7 +340,7 @@ function drawPage2(doc, info) {
   const preguntas2 = [
     ['10', '¿Con quién vive el estudiante? En caso de no ser con su/s padre/s, ¿Por qué?', info.q10],
     ['11', '¿Por qué su familia quiere pertenecer a esta institución?', info.q11],
-    ['12', 'En caso de que el estudiante venga de otra institución, ¿se presentó alguna dificultad? ¿Cómo entiende que podemos ayudar?', info.q12],
+    ['12', '¿El estudiante viene de otra institución salesiana? Especifique institución salesiana.', info.q12],
     ['13', 'Al estudiante: Háblanos un poco de tu familia, ¿Qué tiempo le dedicas al estudio?, ¿En cuál/es asignatura/s consideras que te destacas?', info.q13],
     ['14', 'Si el estudiante está sobreedad, ¿ha repetido algún curso? Si la respuesta es afirmativa ¿Por qué?', info.q14],
     ['15', '¿El niño o niña, ha presentado problemas para alfabetizarse?', info.q15],

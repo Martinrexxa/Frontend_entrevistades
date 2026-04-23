@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { entrevistaStorage } from "../../../shared/lib/entrevistaStorage";
+import { pickFirstFilled } from "../../../shared/lib/entrevistaCatalogs";
 
 const API   = import.meta.env.VITE_API_URL ?? "/api";
 const P     = "#51626f";
@@ -93,6 +94,75 @@ function readStorage() {
   catch { window.localStorage.removeItem("entrevista"); return {}; }
 }
 
+const STEP3_DRAFT_FIELDS = [
+  "convivencia",
+  "motivos",
+  "otra_institucion",
+  "otra_institucion_salesiana",
+  "dificultades",
+  "dificultades_otra_institucion",
+  "institucion_salesiana",
+  "institucion_salesiana_especificar",
+  "estudiante_descr",
+  "repetido_curso",
+  "repetido",
+  "alfabetizacion",
+  "alfabetizacion_detalle",
+  "motivacion",
+  "ingreso_real",
+  "aporte_mensual",
+  "telefonos",
+  "observaciones",
+  "entrevistador",
+];
+
+function extractStep3Draft(data = {}) {
+  const source = { ...(data?.pagina3 || {}), ...data };
+
+  return STEP3_DRAFT_FIELDS.reduce((draft, field) => {
+    if (source[field] !== undefined) {
+      draft[field] = source[field];
+    }
+    return draft;
+  }, {});
+}
+
+function hasMeaningfulTelefonoDraft(items = []) {
+  return items.some((item) => (
+    Boolean(item?.numero?.trim?.())
+    || Boolean(item?.dueno?.trim?.())
+  ));
+}
+
+function readStep3Storage() {
+  const current = readStorage();
+  const nestedDraft = extractStep3Draft(current?.pagina3 || {});
+  const merged = { ...current };
+
+  STEP3_DRAFT_FIELDS.forEach((field) => {
+    const nestedValue = nestedDraft[field];
+
+    if (nestedValue === undefined) return;
+
+    if (field === "telefonos") {
+      if (Array.isArray(nestedValue) && (hasMeaningfulTelefonoDraft(nestedValue) || !Array.isArray(current[field]) || current[field].length === 0)) {
+        merged[field] = nestedValue;
+      }
+      return;
+    }
+
+    const rootValue = current[field];
+    const nestedIsMeaningful = String(nestedValue ?? "").trim() !== "";
+    const rootIsEmpty = rootValue == null || String(rootValue).trim() === "";
+
+    if (nestedIsMeaningful || rootIsEmpty) {
+      merged[field] = nestedValue;
+    }
+  });
+
+  return merged;
+}
+
 function resolveActionUrl(data, keys) {
   const actions = data?.ui?.actions || {};
   for (const key of keys) {
@@ -148,15 +218,22 @@ export default function Step3Form() {
   const navigate    = useNavigate();
   const token       = localStorage.getItem("token");
 
-  const s = readStorage();
+  const s = readStep3Storage();
   const uiMode = s.ui_mode || entrevistaStorage.getUiMode(s);
   const modoLectura = uiMode.isReadOnly;
   const nuevaEntrevistaUrl = resolveActionUrl(s, ["nuevaEntrevistaUrl", "nuevaUrl", "nueva", "crear_nueva"]);
 
   const [convivencia,           setConvivencia]           = useState(s.convivencia           || "");
   const [motivos,               setMotivos]               = useState(s.motivos               || "");
-  const [otraInstitucion,       setOtraInstitucion]       = useState(s.otra_institucion         || "");
-  const [dificultades,          setDificultades]          = useState(s.dificultades            || "");
+  const [otraInstitucion,       setOtraInstitucion]       = useState(pickFirstFilled(s.otra_institucion_salesiana, s.otra_institucion));
+  const [dificultades,          setDificultades]          = useState(
+    pickFirstFilled(
+      s.institucion_salesiana_especificar,
+      s.institucion_salesiana_detalle,
+      s.institucion_salesiana,
+      s.dificultades
+    )
+  );
   const [estudianteDescr,       setEstudianteDescr]       = useState(s.estudiante_descr         || "");
   const [repetidoCurso,         setRepetidoCurso]         = useState(s.repetido_curso           || "");
   const [repetido,              setRepetido]              = useState(s.repetido                || "");
@@ -212,7 +289,12 @@ export default function Step3Form() {
       convivencia,
       motivos,
       otra_institucion:       otraInstitucion,
+      otra_institucion_salesiana: otraInstitucion,
       dificultades:           otraInstitucion === "Si" ? dificultades : "",
+      dificultades_otra_institucion: otraInstitucion === "Si" ? dificultades : "",
+      institucion_salesiana: otraInstitucion === "Si" ? dificultades : "",
+      institucion_salesiana_especificar: otraInstitucion === "Si" ? dificultades : "",
+      pregunta_12_texto: "12. ¿El estudiante viene de otra institución salesiana?",
       estudiante_descr:       estudianteDescr,
       repetido_curso:         repetidoCurso,
       repetido:               repetidoCurso === "Si" ? repetido : "",
@@ -232,12 +314,54 @@ export default function Step3Form() {
     observaciones, entrevistadorVisible,
   ]);
 
+  useEffect(() => {
+    if (modoLectura) return;
+
+    const current = readStep3Storage();
+    const step3Patch = {
+      convivencia,
+      motivos,
+      otra_institucion: otraInstitucion,
+      otra_institucion_salesiana: otraInstitucion,
+      dificultades: otraInstitucion === "Si" ? dificultades : "",
+      dificultades_otra_institucion: otraInstitucion === "Si" ? dificultades : "",
+      institucion_salesiana: otraInstitucion === "Si" ? dificultades : "",
+      institucion_salesiana_especificar: otraInstitucion === "Si" ? dificultades : "",
+      pregunta_12_texto: "12. Â¿El estudiante viene de otra instituciÃ³n salesiana?",
+      estudiante_descr: estudianteDescr,
+      repetido_curso: repetidoCurso,
+      repetido: repetidoCurso === "Si" ? repetido : "",
+      alfabetizacion,
+      alfabetizacion_detalle: alfabetizacion === "Si" ? alfabetizacionDetalle : "",
+      motivacion,
+      ingreso_real: ingresoReal,
+      aporte_mensual: aporteMensual,
+      telefonos,
+      observaciones,
+      entrevistador: entrevistadorVisible,
+    };
+
+    entrevistaStorage.set({
+      ...current,
+      pagina3: {
+        ...(current?.pagina3 || {}),
+        ...step3Patch,
+      },
+    });
+  }, [
+    modoLectura,
+    convivencia, motivos, otraInstitucion, dificultades, estudianteDescr,
+    repetidoCurso, repetido, alfabetizacion, alfabetizacionDetalle,
+    motivacion, ingresoReal, aporteMensual, telefonos,
+    observaciones, entrevistadorVisible,
+  ]);
+
   const validar = () => {
     const err = [];
     if (!convivencia.trim()) err.push("Pregunta 10: ¿Con quién vive el estudiante?");
     if (!motivos.trim()) err.push("Pregunta 11: Motivos para elegir la institución");
-    if (!otraInstitucion) err.push("Pregunta 12: ¿Viene de otra institución?");
-    if (otraInstitucion === "Si" && !dificultades.trim()) err.push("Pregunta 12: Especifique las dificultades");
+    if (!otraInstitucion) err.push("Pregunta 12: ¿Viene de otra institución salesiana?");
+    if (otraInstitucion === "Si" && !dificultades.trim()) err.push("Pregunta 12: Especifique la institución salesiana");
     if (!estudianteDescr.trim()) err.push("Pregunta 13: Descripción del estudiante");
     if (!repetidoCurso) err.push("Pregunta 14: ¿Ha repetido algún curso?");
     if (repetidoCurso === "Si" && !repetido.trim()) err.push("Pregunta 14: Especifique el curso y motivo");
@@ -285,7 +409,10 @@ export default function Step3Form() {
           convivencia,
           motivos,
           otra_institucion:        otraInstitucion,
+          otra_institucion_salesiana: otraInstitucion,
           dificultades:            otraInstitucion === "Si" ? dificultades : "",
+          institucion_salesiana:   otraInstitucion === "Si" ? dificultades : "",
+          institucion_salesiana_especificar: otraInstitucion === "Si" ? dificultades : "",
           estudiante_descr:        estudianteDescr,
           repetido_curso:          repetidoCurso,
           repetido:                repetidoCurso === "Si" ? repetido : "",
@@ -387,10 +514,10 @@ export default function Step3Form() {
               {/* 12 */}
               <div>
                 <label className="block text-sm font-medium text-slate-700 mb-4">
-                  12. ¿El estudiante viene de otra institución? <span className="text-red-400">*</span>
+                  12. ¿El estudiante viene de otra institución salesiana? <span className="text-red-400">*</span>
                 </label>
                 <div className="flex flex-col sm:flex-row gap-3">
-                  {[["Si","Sí, viene de otra institución"],["No","No, no viene de otra institución"]].map(([val, lbl]) => (
+                  {[["Si","Sí, viene de otra institución salesiana"],["No","No, no viene de otra institución salesiana"]].map(([val, lbl]) => (
                     <RadioCard key={val} name="otra_institucion" value={val} label={lbl}
                       selected={otraInstitucion}
                       onToggle={() => toggle(val, otraInstitucion, setOtraInstitucion)} />
@@ -399,10 +526,10 @@ export default function Step3Form() {
                 {otraInstitucion === "Si" && (
                   <div className="mt-4" style={{ animation: "fadeIn .3s ease" }}>
                     <label className="block text-xs font-medium text-slate-500 mb-2">
-                      ¿Se presentó alguna dificultad? ¿Cómo entiende que podemos ayudar? <span className="text-red-400">*</span>
+                      Especificar institución salesiana <span className="text-red-400">*</span>
                     </label>
                     <textarea value={dificultades} onChange={e => { setDificultades(e.target.value); if (errores.length) setErrores([]); }}
-                      placeholder="Detalle dificultades previas y expectativas de apoyo..." className={INPUT} rows={3} />
+                      placeholder="Ej: Oratorio Don Bosco, Centro Juvenil..." className={INPUT} rows={3} />
                   </div>
                 )}
               </div>
@@ -591,6 +718,15 @@ export default function Step3Form() {
             </div>
           </div>
         )}
+
+        <div className="rounded-2xl border border-amber-200 bg-amber-50 px-4 py-3">
+          <p className="text-sm font-semibold text-amber-800">
+            Revise bien los datos ingresados antes de pasar al paso 4.
+          </p>
+          <p className="text-xs text-amber-700 mt-1">
+            Si desea verificar o corregir algo de los pasos anteriores, hágalo ahora antes de continuar.
+          </p>
+        </div>
 
         {/* Footer */}
         <div className="flex items-center justify-between pt-10 border-t border-slate-200">

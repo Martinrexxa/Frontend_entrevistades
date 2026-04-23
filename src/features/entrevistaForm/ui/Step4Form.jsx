@@ -2,11 +2,25 @@ import { useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { saveInterviewAsPdf, printInterviewPdfFormat } from "../../pdfExport/lib/index";
 import { entrevistaStorage } from "../../../shared/lib/entrevistaStorage";
+import {
+  TALLER_OPTIONS,
+  normalizeTallerValue,
+  pickFirstFilled,
+} from "../../../shared/lib/entrevistaCatalogs";
 
 const API   = import.meta.env.VITE_API_URL ?? "/api";
 const P     = "#51626f";
 const FOCUS = `focus:border-[#51626f] focus:ring-2 focus:ring-[#51626f]/10`;
 const INPUT = `w-full px-4 py-3 rounded-lg border border-slate-300 outline-none transition-all ${FOCUS}`;
+const STEP4_DRAFT_KEY = "entrevista_step4_draft";
+
+function debugStep4(event, payload = {}) {
+  try {
+    console.log("[Step4Debug][ui]", event, payload);
+  } catch {
+    // Ignoramos errores de consola.
+  }
+}
 
 const RequiredLabel = ({ children, className = "" }) => (
   <label className={`block text-sm font-medium text-slate-700 mb-4 ${className}`}>
@@ -211,15 +225,19 @@ function getStep4Aliases(payload = {}) {
 function normalizeStep4Payload(payload = {}) {
   const root = payload?.entrevista || payload?.data || payload || {};
   const aliases = getStep4Aliases(payload);
+  const flat = mergeSections(root, payload, ...aliases);
   const section = mergeSections(...aliases);
   const respuestaExtra = mergeSections(
+    flat?.entrevista_respuesta_extra,
     root?.entrevista_respuesta_extra,
     payload?.entrevista_respuesta_extra,
     section?.entrevista_respuesta_extra
   );
   const rawHermanos = pickArray(
+    flat?.hermanos,
     section?.hermanos,
     payload?.hermanos,
+    root?.hermanos,
     root?.entrevista_hermano_exalumno,
     payload?.entrevista_hermano_exalumno
   );
@@ -247,34 +265,36 @@ function normalizeStep4Payload(payload = {}) {
     notification: mergeSections(root?.notification, payload?.notification, section?.notification),
     toast: mergeSections(root?.toast, payload?.toast, section?.toast),
     banner: mergeSections(root?.banner, payload?.banner, section?.banner),
-    pagina4: mergeSections(section, root?.pagina4),
-    condicion_salud: section?.condicion_salud || toSiNo(respuestaExtra?.condicion_salud, ""),
-    condicion_salud_detalle: section?.condicion_salud_detalle || respuestaExtra?.condicion_salud_detalle || "",
-    medicamento: section?.medicamento || respuestaExtra?.medicamento || "",
-    medicamento_detalle: section?.medicamento_detalle || respuestaExtra?.medicamento_detalle || "",
-    supervisor_extraescolar: section?.supervisor_extraescolar || respuestaExtra?.supervisor_extraescolar || "",
-    supervisor_otro_especifico: section?.supervisor_otro_especifico || respuestaExtra?.supervisor_otro_especifico || "",
-    padres_fuera: section?.padres_fuera || toSiNo(respuestaExtra?.padres_fuera, ""),
-    padres_fuera_detalle: section?.padres_fuera_detalle || respuestaExtra?.padres_fuera_detalle || "",
-    pais_madre: section?.pais_madre || respuestaExtra?.cat_pais_entrevista_respuesta_extra_pais_madre_idTocat_pais?.nombre || "",
-    pais_madre_otro: section?.pais_madre_otro || respuestaExtra?.pais_madre_otro || "",
-    pais_padre: section?.pais_padre || respuestaExtra?.cat_pais_entrevista_respuesta_extra_pais_padre_idTocat_pais?.nombre || "",
-    pais_padre_otro: section?.pais_padre_otro || respuestaExtra?.pais_padre_otro || "",
-    observaciones_padres_fuera: section?.observaciones_padres_fuera || respuestaExtra?.observaciones_padres_fuera || "",
-    tipo_casa: section?.tipo_casa || respuestaExtra?.tipo_casa || "",
-    estado_padres: section?.estado_padres || respuestaExtra?.estado_padres || "",
-    convive_padres: section?.convive_padres || respuestaExtra?.convive_padres || "",
-    figuras_familiares: section?.figuras_familiares || respuestaExtra?.figuras_familiares || "",
-    hermanos_exalumnos_si_no: section?.hermanos_exalumnos_si_no || toSiNo(respuestaExtra?.hermanos_exalumnos_si_no, ""),
+    pagina4: mergeSections(root?.pagina4, section, extractStep4Draft(flat)),
+    condicion_salud: pickFirstFilled(flat?.condicion_salud, toSiNo(respuestaExtra?.condicion_salud, "")) || "",
+    condicion_salud_detalle: pickFirstFilled(flat?.condicion_salud_detalle, respuestaExtra?.condicion_salud_detalle) || "",
+    medicamento: pickFirstFilled(flat?.medicamento, respuestaExtra?.medicamento) || "",
+    medicamento_detalle: pickFirstFilled(flat?.medicamento_detalle, respuestaExtra?.medicamento_detalle) || "",
+    supervisor_extraescolar: pickFirstFilled(flat?.supervisor_extraescolar, respuestaExtra?.supervisor_extraescolar) || "",
+    supervisor_otro_especifico: pickFirstFilled(flat?.supervisor_otro_especifico, respuestaExtra?.supervisor_otro_especifico) || "",
+    padres_fuera: pickFirstFilled(flat?.padres_fuera, toSiNo(respuestaExtra?.padres_fuera, "")) || "",
+    padres_fuera_detalle: pickFirstFilled(flat?.padres_fuera_detalle, respuestaExtra?.padres_fuera_detalle) || "",
+    pais_madre: pickFirstFilled(flat?.pais_madre, respuestaExtra?.cat_pais_entrevista_respuesta_extra_pais_madre_idTocat_pais?.nombre) || "",
+    pais_madre_otro: pickFirstFilled(flat?.pais_madre_otro, respuestaExtra?.pais_madre_otro) || "",
+    pais_padre: pickFirstFilled(flat?.pais_padre, respuestaExtra?.cat_pais_entrevista_respuesta_extra_pais_padre_idTocat_pais?.nombre) || "",
+    pais_padre_otro: pickFirstFilled(flat?.pais_padre_otro, respuestaExtra?.pais_padre_otro) || "",
+    observaciones_padres_fuera: pickFirstFilled(flat?.observaciones_padres_fuera, respuestaExtra?.observaciones_padres_fuera) || "",
+    tipo_casa: pickFirstFilled(flat?.tipo_casa, respuestaExtra?.tipo_casa) || "",
+    estado_padres: pickFirstFilled(flat?.estado_padres, respuestaExtra?.estado_padres) || "",
+    convive_padres: pickFirstFilled(flat?.convive_padres, respuestaExtra?.convive_padres) || "",
+    figuras_familiares: pickFirstFilled(flat?.figuras_familiares, respuestaExtra?.figuras_familiares) || "",
+    hermanos_exalumnos_si_no: pickFirstFilled(flat?.hermanos_exalumnos_si_no, toSiNo(respuestaExtra?.hermanos_exalumnos_si_no, "")) || "",
     hermanos: rawHermanos.map((h) => ({
       nombre: h?.nombre || "",
       anio: h?.anio?.toString?.() || h?.anio_graduacion?.toString?.() || "",
-      taller: h?.taller || h?.cat_taller?.codigo || "",
+      taller: normalizeTallerValue(
+        pickFirstFilled(h?.taller, h?.taller_codigo, h?.taller_label, h?.cat_taller?.codigo, h?.cat_taller?.nombre)
+      ) || h?.taller || h?.cat_taller?.codigo || "",
       tipo: h?.tipo || h?.tipo_parentesco || "hermano",
       otro_especifico: h?.otro_especifico || "",
     })),
-    valoracion_familia: section?.valoracion_familia?.toString?.() || respuestaExtra?.valoracion_familia?.toString?.() || "",
-    observaciones_internas: section?.observaciones_internas || respuestaExtra?.observaciones_internas || "",
+    valoracion_familia: pickFirstFilled(flat?.valoracion_familia?.toString?.(), respuestaExtra?.valoracion_familia?.toString?.()) || "",
+    observaciones_internas: pickFirstFilled(flat?.observaciones_internas, respuestaExtra?.observaciones_internas) || "",
   };
 }
 
@@ -293,6 +313,227 @@ function clearLegacyReviewState(data = {}) {
     puede_finalizar: false,
     esta_guardada: false,
   });
+}
+
+const STEP4_DRAFT_FIELDS = [
+  "condicion_salud",
+  "condicion_salud_detalle",
+  "medicamento",
+  "medicamento_detalle",
+  "supervisor_extraescolar",
+  "supervisor_otro_especifico",
+  "padres_fuera",
+  "padres_fuera_detalle",
+  "pais_madre",
+  "pais_madre_otro",
+  "pais_padre",
+  "pais_padre_otro",
+  "observaciones_padres_fuera",
+  "tipo_casa",
+  "estado_padres",
+  "convive_padres",
+  "figuras_familiares",
+  "hermanos_exalumnos_si_no",
+  "hermanos",
+  "valoracion_familia",
+  "observaciones_internas",
+];
+
+function extractStep4Draft(data = {}) {
+  const source = mergeSections(data?.pagina4, data);
+
+  return STEP4_DRAFT_FIELDS.reduce((draft, field) => {
+    if (source[field] !== undefined) {
+      draft[field] = source[field];
+    }
+    return draft;
+  }, {});
+}
+
+function hasMeaningfulHermanoDraft(items = []) {
+  return items.some((item) => (
+    Boolean(item?.nombre?.trim?.())
+    || Boolean(item?.anio?.toString?.().trim?.())
+    || Boolean(item?.taller?.trim?.())
+    || Boolean(item?.otro_especifico?.trim?.())
+  ));
+}
+
+function hasMeaningfulStep4Draft(data = {}) {
+  const draft = extractStep4Draft(data);
+
+  return STEP4_DRAFT_FIELDS.some((field) => {
+    const value = draft[field];
+
+    if (field === "hermanos") {
+      return Array.isArray(value) && hasMeaningfulHermanoDraft(value);
+    }
+
+    if (value == null) return false;
+    return String(value).trim() !== "";
+  });
+}
+
+function shouldUseStoredStep4Data(data = {}, entrevistaId = "") {
+  const source = mergeSections(data?.pagina4, data);
+  const currentInterviewId = String(
+    source?.entrevistaId
+    || source?.id
+    || window.localStorage.getItem("entrevista_id")
+    || ""
+  );
+  const targetInterviewId = String(entrevistaId || "");
+
+  if (targetInterviewId && currentInterviewId && currentInterviewId !== targetInterviewId) {
+    return false;
+  }
+
+  return hasMeaningfulStep4Draft(source);
+}
+
+function buildStep4DraftFromState(state = {}) {
+  return {
+    condicion_salud: state.condicionSalud || "",
+    condicion_salud_detalle: state.condicionSalud === "Si" ? (state.condicionSaludDetalle || "") : "",
+    medicamento: state.medicamento || "",
+    medicamento_detalle:
+      state.medicamento === "Si" || state.medicamento === "Tal vez"
+        ? (state.medicamentoDetalle || "")
+        : "",
+    supervisor_extraescolar: state.supervisorExtra || "",
+    supervisor_otro_especifico: state.supervisorExtra === "Otro" ? (state.supervisorOtroEsp || "") : "",
+    padres_fuera: state.padresFuera || "",
+    padres_fuera_detalle: state.padresFuera === "Si" ? (state.padresFueraDetalle || "") : "",
+    pais_madre: state.padresFuera === "Si" ? (state.paisMadre || "") : "",
+    pais_madre_otro: state.paisMadre === "Otro" ? (state.paisMadreOtro || "") : "",
+    pais_padre: state.padresFuera === "Si" ? (state.paisPadre || "") : "",
+    pais_padre_otro: state.paisPadre === "Otro" ? (state.paisPadreOtro || "") : "",
+    observaciones_padres_fuera: state.padresFuera === "Si" ? (state.obsPadresFuera || "") : "",
+    tipo_casa: state.tipoCasa || "",
+    estado_padres: state.estadoPadres || "",
+    convive_padres: state.convivePadres || "",
+    figuras_familiares: state.figurasFamiliares || "",
+    hermanos_exalumnos_si_no: state.mostrarHermanos ? "Si" : state.hermanosNo ? "No" : "",
+    hermanos: state.mostrarHermanos ? (state.hermanos || []) : [],
+    valoracion_familia: state.valoracion || "",
+    observaciones_internas: state.obsInternas || "",
+  };
+}
+
+function getScopedStep4DraftKey(entrevistaId = "") {
+  const normalizedId = String(entrevistaId || localStorage.getItem("entrevista_id") || "").trim();
+  return normalizedId ? `${STEP4_DRAFT_KEY}:${normalizedId}` : "";
+}
+
+function readDedicatedStep4Draft(entrevistaId = "") {
+  try {
+    const scopedDraftKey = getScopedStep4DraftKey(entrevistaId);
+
+    if (!scopedDraftKey) {
+      window.localStorage.removeItem(STEP4_DRAFT_KEY);
+      return {};
+    }
+
+    const rawDraft = window.localStorage.getItem(scopedDraftKey);
+    const parsedDraft = rawDraft ? JSON.parse(rawDraft) : {};
+    const currentInterviewId = String(entrevistaId || localStorage.getItem("entrevista_id") || "");
+    const draftInterviewId = String(parsedDraft?.entrevistaId || "");
+
+    debugStep4("readDedicatedStep4Draft:start", {
+      currentInterviewId,
+      draftInterviewId,
+      hasRawDraft: Boolean(rawDraft),
+      rawDraftKeys: parsedDraft && typeof parsedDraft === "object" ? Object.keys(parsedDraft) : [],
+    });
+
+    if (
+      parsedDraft
+      && typeof parsedDraft === "object"
+      && currentInterviewId
+      && draftInterviewId === currentInterviewId
+    ) {
+      debugStep4("readDedicatedStep4Draft:apply", {
+        currentInterviewId,
+        fields: Object.keys(extractStep4Draft(parsedDraft)),
+      });
+      return extractStep4Draft(parsedDraft);
+    }
+  } catch {
+    window.localStorage.removeItem(STEP4_DRAFT_KEY);
+  }
+
+  return {};
+}
+
+function writeDedicatedStep4Draft(draftPatch = {}, entrevistaId = "") {
+  try {
+    const scopedDraftKey = getScopedStep4DraftKey(entrevistaId);
+
+    if (!scopedDraftKey) {
+      window.localStorage.removeItem(STEP4_DRAFT_KEY);
+      return;
+    }
+
+    debugStep4("writeDedicatedStep4Draft", {
+      entrevistaId: String(entrevistaId || localStorage.getItem("entrevista_id") || ""),
+      fields: Object.keys(draftPatch || {}),
+    });
+    window.localStorage.setItem(scopedDraftKey, JSON.stringify({
+      entrevistaId: String(entrevistaId || localStorage.getItem("entrevista_id") || ""),
+      ...draftPatch,
+    }));
+  } catch {
+    // Ignoramos fallos puntuales de localStorage.
+  }
+}
+
+function readStep4Storage() {
+  const current = entrevistaStorage.get();
+  const dedicatedDraft = readDedicatedStep4Draft(current?.entrevistaId || current?.id);
+
+  debugStep4("readStep4Storage:start", {
+    interviewId: current?.entrevistaId || current?.id || localStorage.getItem("entrevista_id") || "",
+    currentKeys: Object.keys(current || {}),
+    dedicatedDraftKeys: Object.keys(dedicatedDraft || {}),
+    hasDedicatedDraft: hasMeaningfulStep4Draft(dedicatedDraft),
+  });
+
+  if (hasMeaningfulStep4Draft(dedicatedDraft)) {
+    debugStep4("readStep4Storage:returnDedicatedDraft", {
+      interviewId: current?.entrevistaId || current?.id || localStorage.getItem("entrevista_id") || "",
+    });
+    return normalizeStep4Payload({
+      ...current,
+      ...dedicatedDraft,
+      pagina4: mergeSections(current?.pagina4, dedicatedDraft),
+    });
+  }
+
+  const nestedDraft = extractStep4Draft(current?.pagina4 || {});
+  const merged = { ...current, ...dedicatedDraft };
+
+  STEP4_DRAFT_FIELDS.forEach((field) => {
+    const nestedValue = nestedDraft[field];
+
+    if (nestedValue === undefined) return;
+
+    if (field === "hermanos") {
+      if (Array.isArray(nestedValue) && (hasMeaningfulHermanoDraft(nestedValue) || !Array.isArray(current[field]) || current[field].length === 0)) {
+        merged[field] = nestedValue;
+      }
+      return;
+    }
+
+    const rootValue = current[field];
+    const nestedIsMeaningful = String(nestedValue ?? "").trim() !== "";
+    const rootIsEmpty = rootValue == null || String(rootValue).trim() === "";
+
+    if (nestedIsMeaningful || rootIsEmpty) {
+      merged[field] = nestedValue;
+    }
+  });
+
+  return normalizeStep4Payload(merged);
 }
 
 function buildReviewUiState(baseUi = {}) {
@@ -329,7 +570,7 @@ function buildReviewUiState(baseUi = {}) {
 }
 
 const PAISES   = ["Haití","Estados Unidos","Venezuela","España","Italia","Colombia","China","Cuba","Puerto Rico","Francia","Otro"];
-const TALLERES = ["INFO","GAT","CYP","EBA","MECA","AUTO","ELDAD","ELCA"];
+const TALLERES = TALLER_OPTIONS.map((option) => option.value);
 const TIPOS_HERMANO = [
   { value: "hermano",           label: "hermano(a)" },
   { value: "hermano exalumno",  label: "hermano(a) exalumno(a)" },
@@ -341,7 +582,8 @@ const mostrarParentesco = (tipo) => tipo === "pariente exalumno" || tipo === "pa
 export default function Step4Form() {
   const navigate    = useNavigate();
   const formRef     = useRef(null);
-  const s = readStorage();
+  const skipDraftPersistenceRef = useRef(false);
+  const s = readStep4Storage();
   const [storedData, setStoredData] = useState(s);
   const workflowState = entrevistaStorage.getWorkflow(storedData);
   const nuevaEntrevistaUrl = resolveActionUrl(storedData, ["nuevaEntrevistaUrl", "nuevaUrl", "nueva", "crear_nueva"]);
@@ -384,6 +626,7 @@ export default function Step4Form() {
   const buttonMode = isFinalized ? "none" : canFinalize ? "finalize" : "save";
   const showPrimaryAction = buttonMode === "save";
   const showFinalAction = buttonMode === "finalize";
+  const showExportActions = buttonMode === "finalize" || isFinalized || isReviewMode;
 
   const [showSuccess,      setShowSuccess]      = useState(false);
   const [showPrintConfirm, setShowPrintConfirm] = useState(false);
@@ -395,6 +638,8 @@ export default function Step4Form() {
   const [successFeedbackMessage, setSuccessFeedbackMessage] = useState("Datos guardados");
 
   const handleCreateNew = () => {
+    skipDraftPersistenceRef.current = true;
+    window.localStorage.removeItem(STEP4_DRAFT_KEY);
     entrevistaStorage.clearAll();
     navigate(nuevaEntrevistaUrl || "/", { replace: true });
   };
@@ -422,14 +667,32 @@ export default function Step4Form() {
   const [obsInternas,           setObsInternas]           = useState(s.observaciones_internas     || "");
 
   const initHermanos = s.hermanos?.length > 0
-    ? s.hermanos
+    ? s.hermanos.map((item) => ({
+        ...item,
+        taller: normalizeTallerValue(
+          pickFirstFilled(item?.taller, item?.taller_codigo, item?.taller_label, item?.taller_nombre)
+        ) || item?.taller || "",
+      }))
     : s.hermanos_nombre
-      ? [{ nombre: s.hermanos_nombre, anio: s.hermanos_anio, taller: s.hermanos_taller, tipo: "hermano", otro_especifico: "" }]
+      ? [{
+          nombre: s.hermanos_nombre,
+          anio: s.hermanos_anio,
+          taller: normalizeTallerValue(s.hermanos_taller) || s.hermanos_taller,
+          tipo: "hermano",
+          otro_especifico: "",
+        }]
       : [];
   const [hermanos, setHermanos] = useState(initHermanos);
 
   const applyStep4Data = (data = {}) => {
-    const nextHermanos = Array.isArray(data.hermanos) ? data.hermanos : [];
+    const nextHermanos = Array.isArray(data.hermanos)
+      ? data.hermanos.map((item) => ({
+          ...item,
+          taller: normalizeTallerValue(
+            pickFirstFilled(item?.taller, item?.taller_codigo, item?.taller_label, item?.taller_nombre)
+          ) || item?.taller || "",
+        }))
+      : [];
     setCondicionSalud(data.condicion_salud || "");
     setCondicionSaludDetalle(data.condicion_salud_detalle || "");
     setMedicamento(data.medicamento || "");
@@ -464,7 +727,7 @@ export default function Step4Form() {
   };
 
   const syncStoredInterview = (patch) => {
-    const current = readStorage();
+    const current = readStep4Storage();
     const next = entrevistaStorage.set({
       ...current,
       ...patch,
@@ -473,6 +736,54 @@ export default function Step4Form() {
         ...(patch.workflow || {}),
       },
     });
+    setStoredData(next);
+    return next;
+  };
+
+  const persistCurrentDraft = () => {
+    if (skipDraftPersistenceRef.current) {
+      return storedData;
+    }
+
+    const current = readStep4Storage();
+    const draftPatch = buildStep4DraftFromState({
+      condicionSalud,
+      condicionSaludDetalle,
+      medicamento,
+      medicamentoDetalle,
+      supervisorExtra,
+      supervisorOtroEsp,
+      padresFuera,
+      padresFueraDetalle,
+      paisMadre,
+      paisMadreOtro,
+      paisPadre,
+      paisPadreOtro,
+      obsPadresFuera,
+      tipoCasa,
+      estadoPadres,
+      convivePadres,
+      figurasFamiliares,
+      mostrarHermanos,
+      hermanosNo,
+      hermanos,
+      valoracion,
+      obsInternas,
+    });
+
+    const next = entrevistaStorage.set({
+      ...current,
+      ...draftPatch,
+      pagina4: mergeSections(current?.pagina4, draftPatch),
+    });
+
+    debugStep4("persistCurrentDraft", {
+      interviewId: next?.entrevistaId || next?.id || localStorage.getItem("entrevista_id") || "",
+      fields: Object.keys(draftPatch || {}),
+    });
+
+    writeDedicatedStep4Draft(draftPatch, next?.entrevistaId || next?.id);
+
     setStoredData(next);
     return next;
   };
@@ -602,31 +913,56 @@ export default function Step4Form() {
 
   // Auto-guardado
   useEffect(() => {
-    if (isVisualReadOnly) return;
-    entrevistaStorage.set({
-      ...readStorage(),
-      condicion_salud:            condicionSalud,
-      condicion_salud_detalle:    condicionSalud === "Si" ? condicionSaludDetalle : "",
-      medicamento,
-      medicamento_detalle:        (medicamento === "Si" || medicamento === "Tal vez") ? medicamentoDetalle : "",
-      supervisor_extraescolar:    supervisorExtra,
-      supervisor_otro_especifico: supervisorExtra === "Otro" ? supervisorOtroEsp : "",
-      padres_fuera:               padresFuera,
-      padres_fuera_detalle:       padresFuera === "Si" ? padresFueraDetalle : "",
-      pais_madre:                 padresFuera === "Si" ? paisMadre : "",
-      pais_madre_otro:            paisMadre === "Otro" ? paisMadreOtro : "",
-      pais_padre:                 padresFuera === "Si" ? paisPadre : "",
-      pais_padre_otro:            paisPadre === "Otro" ? paisPadreOtro : "",
-      observaciones_padres_fuera: padresFuera === "Si" ? obsPadresFuera : "",
-      tipo_casa:                  tipoCasa,
-      estado_padres:              estadoPadres,
-      convive_padres:             convivePadres,
-      figuras_familiares:         figurasFamiliares,
-      hermanos_exalumnos_si_no:   mostrarHermanos ? "Si" : hermanosNo ? "No" : "",
-      hermanos:                   mostrarHermanos ? hermanos : [],
-      valoracion_familia:         valoracion,
-      observaciones_internas:     obsInternas,
-    });
+    if (isVisualReadOnly || skipDraftPersistenceRef.current) return;
+    persistCurrentDraft();
+  }, [
+    condicionSalud, condicionSaludDetalle, medicamento, medicamentoDetalle,
+    supervisorExtra, supervisorOtroEsp, padresFuera, padresFueraDetalle,
+    paisMadre, paisMadreOtro, paisPadre, paisPadreOtro, obsPadresFuera,
+    tipoCasa, estadoPadres, convivePadres, figurasFamiliares,
+    mostrarHermanos, hermanosNo, hermanos, valoracion, obsInternas,
+  ]);
+
+  useEffect(() => {
+    return () => {
+      if (skipDraftPersistenceRef.current) return;
+
+      try {
+        const current = readStep4Storage();
+        const draftPatch = buildStep4DraftFromState({
+          condicionSalud,
+          condicionSaludDetalle,
+          medicamento,
+          medicamentoDetalle,
+          supervisorExtra,
+          supervisorOtroEsp,
+          padresFuera,
+          padresFueraDetalle,
+          paisMadre,
+          paisMadreOtro,
+          paisPadre,
+          paisPadreOtro,
+          obsPadresFuera,
+          tipoCasa,
+          estadoPadres,
+          convivePadres,
+          figurasFamiliares,
+          mostrarHermanos,
+          hermanosNo,
+          hermanos,
+          valoracion,
+          obsInternas,
+        });
+
+        entrevistaStorage.set({
+          ...current,
+          ...draftPatch,
+          pagina4: mergeSections(current?.pagina4, draftPatch),
+        });
+      } catch {
+        // No bloqueamos la navegación si localStorage falla.
+      }
+    };
   }, [
     condicionSalud, condicionSaludDetalle, medicamento, medicamentoDetalle,
     supervisorExtra, supervisorOtroEsp, padresFuera, padresFueraDetalle,
@@ -644,6 +980,53 @@ export default function Step4Form() {
 
     const loadStep4 = async () => {
       try {
+        const current = readStep4Storage();
+        const dedicatedDraft = readDedicatedStep4Draft(entrevistaId);
+        const currentWithDedicatedDraft = hasMeaningfulStep4Draft(dedicatedDraft)
+          ? normalizeStep4Payload({
+              ...current,
+              ...dedicatedDraft,
+              pagina4: mergeSections(current?.pagina4, dedicatedDraft),
+            })
+          : current;
+
+        if (hasMeaningfulStep4Draft(dedicatedDraft)) {
+          debugStep4("loadStep4:useDedicatedDraft", {
+            entrevistaId,
+            fields: Object.keys(dedicatedDraft || {}),
+          });
+          const next = entrevistaStorage.set(currentWithDedicatedDraft);
+          if (!cancelled) {
+            setStoredData(next);
+            applyStep4Data(currentWithDedicatedDraft);
+            setErrorApi("");
+          }
+          return;
+        }
+
+        const shouldReuseLocalDraft = shouldUseStoredStep4Data(currentWithDedicatedDraft, entrevistaId);
+
+        debugStep4("loadStep4:decision", {
+          entrevistaId,
+          shouldReuseLocalDraft,
+          currentKeys: Object.keys(currentWithDedicatedDraft || {}),
+        });
+
+        if (shouldReuseLocalDraft) {
+          const workflow = entrevistaStorage.normalizeWorkflow(currentWithDedicatedDraft).workflow;
+          const next = entrevistaStorage.set(
+            workflow.estado === "EN_PROCESO"
+              ? clearLegacyReviewState(currentWithDedicatedDraft)
+              : entrevistaStorage.clearTransientReviewState(currentWithDedicatedDraft)
+          );
+          if (!cancelled) {
+            setStoredData(next);
+            applyStep4Data(next);
+            setErrorApi("");
+          }
+          return;
+        }
+
         const res = await fetch(`${API}/entrevistas/${entrevistaId}/step4`, {
           headers: { "Authorization": `Bearer ${token}` },
         });
@@ -659,12 +1042,15 @@ export default function Step4Form() {
         const payload = await res.json().catch(() => ({}));
         const normalized = normalizeStep4Payload(payload);
         if (cancelled || Object.keys(normalized).length === 0) return;
-
-        const current = readStorage();
+        const shouldPreserveLocalDraft = shouldUseStoredStep4Data(current, entrevistaId);
+        const localDraft = shouldPreserveLocalDraft ? extractStep4Draft(current) : {};
         const merged = {
           ...current,
           ...normalized,
-          pagina4: mergeSections(current?.pagina4, normalized?.pagina4),
+          ...localDraft,
+          pagina4: shouldPreserveLocalDraft
+            ? mergeSections(normalized?.pagina4, current?.pagina4, localDraft)
+            : mergeSections(current?.pagina4, normalized?.pagina4),
         };
         const next = entrevistaStorage.set(
           getUiWorkflowState(merged) === "EN_PROCESO"
@@ -896,18 +1282,34 @@ export default function Step4Form() {
     }
   };
 
-  const getCurrentData = () => entrevistaStorage.get();
-  const handleSavePdf  = () => saveInterviewAsPdf(getCurrentData());
-  const handlePrint    = () => setShowPrintConfirm(true);
+  const getCurrentData = () => readStep4Storage();
+  const handleSavePdf  = () => {
+    if (!showExportActions) return;
+    saveInterviewAsPdf(getCurrentData());
+  };
+  const handlePrint    = () => {
+    if (!showExportActions) return;
+    setShowPrintConfirm(true);
+  };
   const confirmPrint   = () => { setShowPrintConfirm(false); printInterviewPdfFormat(getCurrentData()); };
 
   const closeSuccess = () => {
+    skipDraftPersistenceRef.current = true;
     setShowSuccess(false);
+    window.localStorage.removeItem(STEP4_DRAFT_KEY);
     syncStoredInterview({
       notification: { ...(readStorage().notification || {}), visible: false },
       toast: { ...(readStorage().toast || {}), visible: false },
       banner: { ...(readStorage().banner || {}), visible: false },
     });
+  };
+
+  const handleBack = () => {
+    debugStep4("handleBack", {
+      entrevistaId: localStorage.getItem("entrevista_id") || "",
+    });
+    persistCurrentDraft();
+    navigate("/paso3");
   };
 
   const handleFinalizar = async () => {
@@ -982,6 +1384,8 @@ export default function Step4Form() {
           esta_finalizada: true,
         },
       });
+      skipDraftPersistenceRef.current = true;
+      window.localStorage.removeItem(STEP4_DRAFT_KEY);
       entrevistaStorage.clearAll();
       navigate("/");
     } catch (err) {
@@ -1169,6 +1573,9 @@ export default function Step4Form() {
               {/* 25 */}
               <div>
                 <RequiredLabel>25. Estado de vida de los padres:</RequiredLabel>
+                <p className="mt-2 mb-3 text-sm text-slate-500">
+                  Esta casilla es para especificar si alg&uacute;n padre falleci&oacute;.
+                </p>
                 <div className="flex flex-wrap gap-3">
                   {["Ambos viven","Solo vive la madre","Solo vive el padre","Ninguno vive"].map(val => (
                     <RadioCard key={val} name="estado_padres" value={val} label={val}
@@ -1361,20 +1768,24 @@ export default function Step4Form() {
         <div className="mt-12 pt-8 border-t border-slate-200 flex flex-col sm:flex-row items-center justify-between gap-4">
           <p className="text-xs text-slate-400 order-2 sm:order-1">Código: P-AD-01-F-04 | Rev. 03</p>
           <div className="flex flex-wrap items-stretch justify-end gap-3 w-full sm:w-auto order-1 sm:order-2">
-            <button type="button" onClick={() => navigate("/paso3")}
+            <button type="button" onClick={handleBack}
               className="px-8 py-3 rounded-xl font-bold border border-slate-300 text-slate-600 hover:bg-slate-50 active:scale-95 transition-all flex items-center gap-2">
               <span className="material-symbols-outlined text-base">arrow_back</span> Volver atrás
             </button>
-            <button type="button" onClick={handlePrint}
-              className="px-8 py-3 rounded-xl font-bold border transition-all flex items-center gap-2 hover:opacity-80"
-              style={{ color: P, borderColor: P }}>
-              <span className="material-symbols-outlined text-base">print</span> Imprimir
-            </button>
-            <button type="button" onClick={handleSavePdf}
-              className="px-8 py-3 rounded-xl font-bold border transition-all flex items-center gap-2 hover:opacity-80"
-              style={{ color: P, borderColor: P }}>
-              <span className="material-symbols-outlined text-base">picture_as_pdf</span> Guardar PDF
-            </button>
+            {showExportActions && (
+              <button type="button" onClick={handlePrint}
+                className="px-8 py-3 rounded-xl font-bold border transition-all flex items-center gap-2 hover:opacity-80"
+                style={{ color: P, borderColor: P }}>
+                <span className="material-symbols-outlined text-base">print</span> Imprimir
+              </button>
+            )}
+            {showExportActions && (
+              <button type="button" onClick={handleSavePdf}
+                className="px-8 py-3 rounded-xl font-bold border transition-all flex items-center gap-2 hover:opacity-80"
+                style={{ color: P, borderColor: P }}>
+                <span className="material-symbols-outlined text-base">picture_as_pdf</span> Guardar PDF
+              </button>
+            )}
             {showPrimaryAction && (
               <button type="submit" disabled={isSaving}
                 className="px-10 py-3 rounded-xl font-bold text-white shadow-lg hover:shadow-xl active:scale-95 transition-all flex items-center gap-2 min-w-[200px] justify-center"
@@ -1433,7 +1844,7 @@ export default function Step4Form() {
             <h3 className="text-xl font-bold text-slate-800 mb-2">Datos guardados</h3>
             <p className="text-sm text-slate-600 mb-6">{successFeedbackMessage}</p>
             <p className="text-xs text-slate-500 mb-6">
-              El botón principal ya cambió a <span className="font-semibold text-slate-700">Finalizar</span>.
+              Ya puedes imprimir, guardar el PDF y el botón principal cambió a <span className="font-semibold text-slate-700">Finalizar</span>.
             </p>
             <button type="button" onClick={closeSuccess}
               className="text-white px-10 py-3 rounded-xl font-bold hover:opacity-90 transition-all w-full"

@@ -1,6 +1,20 @@
 import React, { useEffect, useState } from "react";
-import { useNavigate, useParams } from "react-router-dom";
+import { useLocation, useNavigate, useParams } from "react-router-dom";
 import { entrevistaStorage } from "../../../shared/lib/entrevistaStorage";
+import {
+  ESTADO_ESTUDIO_OPTIONS,
+  NIVEL_ACADEMICO_OPTIONS,
+  PARENTESCO_OPTIONS,
+  VINCULACION_OPTIONS,
+  normalizeEstadoEstudioValue,
+  normalizeNivelAcademicoValue,
+  normalizeParentescoValue,
+  normalizeSexoValue,
+  normalizeTelefonoOwnerValue,
+  normalizeTallerValue,
+  normalizeVinculacionValue,
+  pickFirstFilled,
+} from "../../../shared/lib/entrevistaCatalogs";
 import {
   createEntrevistaStep1,
   getEntrevista,
@@ -25,7 +39,7 @@ const FormFooter = ({ nextLabel, loading }) => (
       className="px-12 py-3 rounded-xl font-bold text-white shadow-lg hover:shadow-xl transform active:scale-95 transition-all disabled:opacity-60 disabled:cursor-not-allowed"
       style={{ background: "#51626f", boxShadow: "0 4px 14px rgba(81,98,111,.4)" }}
     >
-      {loading ? "Guardando..." : `${nextLabel} →`}
+      {loading ? "Guardando..." : `${nextLabel} ->`}
     </button>
   </div>
 );
@@ -35,18 +49,7 @@ const FOCUS  = `focus:border-[#51626f] focus:ring-2 focus:ring-[#51626f]/10`;
 const INPUT  = `w-full px-4 py-3 rounded-lg border border-slate-300 outline-none transition-all ${FOCUS}`;
 const SELECT = `${INPUT} bg-white appearance-none`;
 
-const NIVEL_OPS = [
-  "primaria","bachillerato","bachiller_tecnico","Técnico",
-  "universitario","licenciatura","maestria","ingenieria","doctorado","otros","ninguno",
-];
-const NIVEL_LABELS = {
-  primaria: "Educación primaria", bachillerato: "Bachillerato",
-  bachiller_tecnico: "Bachiller Técnico", Técnico: "Técnico",
-  universitario: "Universitario", licenciatura: "Licenciatura",
-  maestria: "Maestría", ingenieria: "Ingeniería", doctorado: "Doctorado",
-  otros: "Otros", ninguno: "Ninguno / No aplica",
-};
-const NIVEL_CON_TIPO = ["licenciatura","maestria","ingenieria","doctorado","otros","Técnico","bachiller_tecnico"];
+const NIVEL_CON_TIPO = ["licenciatura", "maestria", "ingenieria", "doctorado", "otros", "tecnico", "bachiller_tecnico"];
 
 function getResultadoPrincipal(item) {
   return (
@@ -116,6 +119,100 @@ function mergeSections(...sources) {
   }, {});
 }
 
+const LATER_STEP_EMPTY_VALUES = {
+  estado_civil: "",
+  conducta: "",
+  inconvenientes: "",
+  ayuda_psic: "",
+  ayuda_psic_detalle: "",
+  zona_vivienda: "",
+  habitos: "",
+  actividades_familia: "",
+  tiempo_juntos: "",
+  expectativas_centro: "",
+  agresion_ocurrida: "",
+  agresiones: "",
+  convivencia: "",
+  motivos: "",
+  otra_institucion: "",
+  otra_institucion_salesiana: "",
+  dificultades: "",
+  dificultades_otra_institucion: "",
+  institucion_salesiana: "",
+  institucion_salesiana_especificar: "",
+  estudiante_descr: "",
+  repetido_curso: "",
+  repetido: "",
+  alfabetizacion: "",
+  alfabetizacion_detalle: "",
+  motivacion: "",
+  ingreso_real: "",
+  aporte_mensual: "",
+  observaciones: "",
+  entrevistador: "",
+  telefonos: [],
+  condicion_salud: "",
+  condicion_salud_detalle: "",
+  medicamento: "",
+  medicamento_detalle: "",
+  supervisor_extraescolar: "",
+  supervisor_otro_especifico: "",
+  padres_fuera: "",
+  padres_fuera_detalle: "",
+  pais_madre: "",
+  pais_madre_otro: "",
+  pais_padre: "",
+  pais_padre_otro: "",
+  observaciones_padres_fuera: "",
+  tipo_casa: "",
+  tipo_casa_otro: "",
+  estado_padres: "",
+  convive_padres: "",
+  figuras_familiares: "",
+  hermanos_exalumnos_si_no: "",
+  hermanos: [],
+  valoracion_familia: "",
+  observaciones_internas: "",
+};
+
+function clearLaterStepDrafts(data = {}) {
+  return {
+    ...data,
+    ...LATER_STEP_EMPTY_VALUES,
+    pagina2: {},
+    pagina3: {},
+    pagina4: {},
+    step2: {},
+    step3: {},
+    step4: {},
+    step2Data: {},
+    step3Data: {},
+    step4Data: {},
+    paso2: {},
+    paso3: {},
+    paso4: {},
+    paso2Data: {},
+    paso3Data: {},
+    paso4Data: {},
+    page2: {},
+    page3: {},
+    page4: {},
+    page2Data: {},
+    page3Data: {},
+    page4Data: {},
+  };
+}
+
+function sanitizeEdadInput(value) {
+  const normalized = String(value ?? "").replace(/[^\d]/g, "");
+  if (!normalized) return "";
+
+  const parsed = Number(normalized);
+  if (!Number.isFinite(parsed) || parsed <= 0) return "";
+
+  return String(Math.min(parsed, 120));
+}
+
 function collectSectionAliases(payload, keys) {
   const nestedSources = [
     payload,
@@ -157,6 +254,32 @@ function getLocalDateInputValue() {
   return localDate.toISOString().split('T')[0];
 }
 
+function createEmptyEntrevistado() {
+  return { id: `${Date.now()}-${Math.random().toString(36).slice(2)}`, nombre: "", parentesco: "", parentesco_otro: "" };
+}
+
+function normalizeEntrevistadosForUi(items = [], fallback = null) {
+  if (Array.isArray(items) && items.length > 0) {
+    return items.map((item, index) => ({
+      ...item,
+      id: item?.id || `${Date.now()}-${index}-${Math.random().toString(36).slice(2)}`,
+      parentesco: normalizeParentescoValue(item?.parentesco),
+      parentesco_otro: item?.parentesco_otro || "",
+    }));
+  }
+
+  if (fallback) {
+    return [{
+      id: fallback.id || `${Date.now()}-${Math.random().toString(36).slice(2)}`,
+      nombre: fallback.nombre || "",
+      parentesco: normalizeParentescoValue(fallback.parentesco || ""),
+      parentesco_otro: fallback.parentesco_otro || "",
+    }];
+  }
+
+  return [createEmptyEntrevistado()];
+}
+
 function createEmptyInterviewState() {
   return {
     form_mode: "create",
@@ -165,22 +288,329 @@ function createEmptyInterviewState() {
     solo_lectura_por_estado: false,
     isViewMode: false,
     isEditMode: false,
-    entrevistados: [{ id: Date.now(), nombre: "", parentesco: "", parentesco_otro: "" }],
+    entrevistados: [createEmptyEntrevistado()],
   };
 }
 
+function normalizeStep1InterviewData(data = {}) {
+  const normalizedOtraInstitucion = pickFirstFilled(
+    data.institucion_salesiana_especificar,
+    data.institucion_salesiana_detalle,
+    data.institucion_salesiana,
+    data.dificultades,
+    data.dificultades_otra_institucion
+  );
+
+  return {
+    ...data,
+    sexo: normalizeSexoValue(pickFirstFilled(data.sexo, data.sexo_codigo, data.sexo_label, data.sexo_nombre)),
+    vinculacion: normalizeVinculacionValue(
+      pickFirstFilled(data.vinculacion, data.vinculacion_codigo, data.vinculacion_label, data.vinculacion_nombre)
+    ),
+    otra_institucion: pickFirstFilled(data.otra_institucion_salesiana, data.otra_institucion),
+    otra_institucion_salesiana: pickFirstFilled(data.otra_institucion_salesiana, data.otra_institucion),
+    dificultades: normalizedOtraInstitucion,
+    institucion_salesiana: normalizedOtraInstitucion,
+    institucion_salesiana_especificar: normalizedOtraInstitucion,
+    nivel_madre: normalizeNivelAcademicoValue(
+      pickFirstFilled(data.nivel_madre, data.nivel_madre_codigo, data.nivel_madre_label, data.nivel_madre_nombre)
+    ),
+    duracion_madre: normalizeEstadoEstudioValue(
+      pickFirstFilled(data.duracion_madre, data.duracion_madre_codigo, data.duracion_madre_label, data.duracion_madre_nombre)
+    ),
+    nivel_padre: normalizeNivelAcademicoValue(
+      pickFirstFilled(data.nivel_padre, data.nivel_padre_codigo, data.nivel_padre_label, data.nivel_padre_nombre)
+    ),
+    duracion_padre: normalizeEstadoEstudioValue(
+      pickFirstFilled(data.duracion_padre, data.duracion_padre_codigo, data.duracion_padre_label, data.duracion_padre_nombre)
+    ),
+    nivel_tutor: normalizeNivelAcademicoValue(
+      pickFirstFilled(data.nivel_tutor, data.nivel_tutor_codigo, data.nivel_tutor_label, data.nivel_tutor_nombre)
+    ),
+    duracion_tutor: normalizeEstadoEstudioValue(
+      pickFirstFilled(data.duracion_tutor, data.duracion_tutor_codigo, data.duracion_tutor_label, data.duracion_tutor_nombre)
+    ),
+    entrevistados: (Array.isArray(data.entrevistados) ? data.entrevistados : []).map((item) => ({
+      ...item,
+      parentesco: normalizeParentescoValue(
+        pickFirstFilled(item?.parentesco, item?.parentesco_codigo, item?.parentesco_label, item?.parentesco_nombre)
+      ),
+    })),
+    telefonos: (Array.isArray(data.telefonos) ? data.telefonos : []).map((item) => ({
+      ...item,
+      dueno: normalizeTelefonoOwnerValue(
+        pickFirstFilled(item?.dueno, item?.dueno_codigo, item?.dueno_label)
+      ) || item?.dueno || "",
+    })),
+    hermanos: (Array.isArray(data.hermanos) ? data.hermanos : []).map((item) => ({
+      ...item,
+      taller: normalizeTallerValue(
+        pickFirstFilled(item?.taller, item?.taller_codigo, item?.taller_label, item?.taller_nombre)
+      ) || item?.taller || "",
+    })),
+  };
+}
+
+const STEP1_DRAFT_FIELDS = [
+  "fecha",
+  "formulario",
+  "seccion",
+  "nombres",
+  "apellidos",
+  "sexo",
+  "edad",
+  "vinculacion",
+  "especificar_vinculacion",
+  "entrevistado",
+  "parentesco",
+  "parentesco_otro",
+  "entrevistados",
+  "nivel_madre",
+  "duracion_madre",
+  "tipo_madre",
+  "nivel_padre",
+  "duracion_padre",
+  "tipo_padre",
+  "nivel_tutor",
+  "duracion_tutor",
+  "tipo_tutor",
+];
+
+function extractStep1Draft(data = {}) {
+  return STEP1_DRAFT_FIELDS.reduce((draft, field) => {
+    if (data[field] !== undefined) {
+      draft[field] = data[field];
+    }
+    return draft;
+  }, {});
+}
+
+function hasMeaningfulEntrevistadoDraft(items = []) {
+  return items.some((item) => (
+    Boolean(item?.nombre?.trim?.())
+    || Boolean(item?.parentesco?.trim?.())
+    || Boolean(item?.parentesco_otro?.trim?.())
+  ));
+}
+
+const STEP2_DRAFT_FIELDS = [
+  "estado_civil",
+  "conducta",
+  "inconvenientes",
+  "ayuda_psic",
+  "ayuda_psic_detalle",
+  "zona_vivienda",
+  "habitos",
+  "actividades_familia",
+  "tiempo_juntos",
+  "expectativas_centro",
+  "agresion_ocurrida",
+  "agresiones",
+];
+
+const STEP3_DRAFT_FIELDS = [
+  "convivencia",
+  "motivos",
+  "otra_institucion",
+  "otra_institucion_salesiana",
+  "dificultades",
+  "dificultades_otra_institucion",
+  "institucion_salesiana",
+  "institucion_salesiana_especificar",
+  "estudiante_descr",
+  "repetido_curso",
+  "repetido",
+  "alfabetizacion",
+  "alfabetizacion_detalle",
+  "motivacion",
+  "ingreso_real",
+  "aporte_mensual",
+  "observaciones",
+  "entrevistador",
+  "telefonos",
+];
+
+function extractDraftFields(data = {}, fields = [], nestedKey = "") {
+  const source = mergeSections(nestedKey ? data?.[nestedKey] : null, data);
+
+  return fields.reduce((draft, field) => {
+    if (source[field] !== undefined) {
+      draft[field] = source[field];
+    }
+    return draft;
+  }, {});
+}
+
+function hasMeaningfulTelefonoDraft(items = []) {
+  return items.some((item) => (
+    Boolean(item?.numero?.trim?.())
+    || Boolean(item?.dueno?.trim?.())
+  ));
+}
+
+function hasMeaningfulArrayDraft(field, value) {
+  if (!Array.isArray(value) || value.length === 0) return false;
+  if (field === "telefonos") return hasMeaningfulTelefonoDraft(value);
+  if (field === "hermanos") return hasMeaningfulHermanoDraft(value);
+  return value.some((item) => item != null);
+}
+
+function isMeaningfulDraftValue(field, value) {
+  if (Array.isArray(value)) return hasMeaningfulArrayDraft(field, value);
+  return value != null && String(value).trim() !== "";
+}
+
+function buildDraftPreservationPatch(existing = {}, incoming = {}, fields = [], nestedKey = "") {
+  const existingDraft = extractDraftFields(existing, fields, nestedKey);
+  const incomingDraft = extractDraftFields(incoming, fields, nestedKey);
+
+  return fields.reduce((patch, field) => {
+    const existingValue = existingDraft[field];
+    const incomingValue = incomingDraft[field];
+
+    if (!isMeaningfulDraftValue(field, incomingValue) && isMeaningfulDraftValue(field, existingValue)) {
+      patch[field] = existingValue;
+    }
+
+    return patch;
+  }, {});
+}
+
+function readStep1Storage() {
+  const current = entrevistaStorage.get();
+  const nestedDraft = extractStep1Draft(current?.pagina1 || {});
+  const merged = { ...current };
+
+  STEP1_DRAFT_FIELDS.forEach((field) => {
+    const nestedValue = nestedDraft[field];
+
+    if (nestedValue === undefined) return;
+
+    if (field === "entrevistados") {
+      if (Array.isArray(nestedValue) && (hasMeaningfulEntrevistadoDraft(nestedValue) || !Array.isArray(current[field]) || current[field].length === 0)) {
+        merged[field] = nestedValue;
+      }
+      return;
+    }
+
+    const rootValue = current[field];
+    const nestedIsMeaningful = String(nestedValue ?? "").trim() !== "";
+    const rootIsEmpty = rootValue == null || String(rootValue).trim() === "";
+
+    if (nestedIsMeaningful || rootIsEmpty) {
+      merged[field] = nestedValue;
+    }
+  });
+
+  return normalizeStep1InterviewData(merged);
+}
+
+const STEP4_DRAFT_FIELDS = [
+  "condicion_salud",
+  "condicion_salud_detalle",
+  "medicamento",
+  "medicamento_detalle",
+  "supervisor_extraescolar",
+  "supervisor_otro_especifico",
+  "padres_fuera",
+  "padres_fuera_detalle",
+  "pais_madre",
+  "pais_madre_otro",
+  "pais_padre",
+  "pais_padre_otro",
+  "observaciones_padres_fuera",
+  "tipo_casa",
+  "estado_padres",
+  "convive_padres",
+  "figuras_familiares",
+  "hermanos_exalumnos_si_no",
+  "hermanos",
+  "valoracion_familia",
+  "observaciones_internas",
+];
+
+function hasMeaningfulHermanoDraft(items = []) {
+  return items.some((item) => (
+    Boolean(item?.nombre?.trim?.())
+    || Boolean(item?.anio?.toString?.().trim?.())
+    || Boolean(item?.taller?.trim?.())
+    || Boolean(item?.otro_especifico?.trim?.())
+  ));
+}
+
+function extractStep4Draft(data = {}) {
+  return extractDraftFields(data, STEP4_DRAFT_FIELDS, "pagina4");
+}
+
+function buildStep4PreservationPatch(existing = {}, incoming = {}) {
+  return buildDraftPreservationPatch(existing, incoming, STEP4_DRAFT_FIELDS, "pagina4");
+}
+
+function mergeInterviewPreservingStep4(existing = {}, incoming = {}) {
+  const existingId = existing?.entrevistaId || existing?.id;
+  const incomingId = incoming?.entrevistaId || incoming?.id;
+  const incomingUiMode = entrevistaStorage.normalizeUiMode(incoming);
+  const mergedWorkflow = entrevistaStorage.normalizeWorkflow({
+    ...existing,
+    ...incoming,
+    workflow: {
+      ...(existing?.workflow || {}),
+      ...(incoming?.workflow || {}),
+    },
+  }).workflow;
+
+  const shouldPreserveLocalStep4 =
+    incomingUiMode.isReadOnly !== true &&
+    mergedWorkflow.estado === "EN_PROCESO"
+    && Object.keys(extractStep4Draft(existing)).length > 0
+    && Boolean(existingId)
+    && Boolean(incomingId)
+    && String(existingId) === String(incomingId);
+
+  const shouldPreserveLocalStep2And3 =
+    incomingUiMode.isReadOnly !== true &&
+    mergedWorkflow.estado === "EN_PROCESO"
+    && Boolean(existingId)
+    && Boolean(incomingId)
+    && String(existingId) === String(incomingId);
+
+  const preservedStep4Patch = shouldPreserveLocalStep4
+    ? buildStep4PreservationPatch(existing, incoming)
+    : {};
+  const preservedStep2Patch = shouldPreserveLocalStep2And3
+    ? buildDraftPreservationPatch(existing, incoming, STEP2_DRAFT_FIELDS, "pagina2")
+    : {};
+  const preservedStep3Patch = shouldPreserveLocalStep2And3
+    ? buildDraftPreservationPatch(existing, incoming, STEP3_DRAFT_FIELDS, "pagina3")
+    : {};
+
+  return normalizeStep1InterviewData({
+    ...existing,
+    ...incoming,
+    ...preservedStep2Patch,
+    ...preservedStep3Patch,
+    ...preservedStep4Patch,
+    pagina2: mergeSections(existing?.pagina2, incoming?.pagina2, preservedStep2Patch),
+    pagina3: mergeSections(existing?.pagina3, incoming?.pagina3, preservedStep3Patch),
+    pagina4: mergeSections(existing?.pagina4, incoming?.pagina4, preservedStep4Patch),
+  });
+}
+
 function useNivelAcademico(init = {}) {
-  const [nivel,    setNivel]    = useState(init.nivel    || "");
-  const [duracion, setDuracion] = useState(init.duracion || "");
-  const [tipo,     setTipo]     = useState(init.tipo     || "");
-  const [showDur,  setShowDur]  = useState(!!init.nivel && init.nivel !== "ninguno");
-  const [showTipo, setShowTipo] = useState(NIVEL_CON_TIPO.includes(init.nivel));
+  const normalizedNivel = normalizeNivelAcademicoValue(init.nivel);
+  const normalizedDuracion = normalizeEstadoEstudioValue(init.duracion);
+  const [nivel,    setNivel]    = useState(normalizedNivel || "");
+  const [duracion, setDuracion] = useState(normalizedDuracion || "");
+  const [tipo,     setTipo]     = useState(init.tipo || "");
+  const [showDur,  setShowDur]  = useState(!!normalizedNivel && normalizedNivel !== "ninguno");
+  const [showTipo, setShowTipo] = useState(NIVEL_CON_TIPO.includes(normalizedNivel));
 
   const onChange = (v) => {
-    setNivel(v);
-    setShowDur(v && v !== "ninguno");
-    setShowTipo(NIVEL_CON_TIPO.includes(v));
-    if (!NIVEL_CON_TIPO.includes(v)) setTipo("");
+    const normalizedValue = normalizeNivelAcademicoValue(v);
+    setNivel(normalizedValue);
+    setShowDur(!!normalizedValue && normalizedValue !== "ninguno");
+    setShowTipo(NIVEL_CON_TIPO.includes(normalizedValue));
+    if (!NIVEL_CON_TIPO.includes(normalizedValue)) setTipo("");
   };
   return { nivel, setNivel, duracion, setDuracion, tipo, setTipo, showDur, showTipo, onChange };
 }
@@ -193,7 +623,9 @@ const NivelSelect = ({ hook, onClearErrors }) => (
       className={SELECT}
     >
       <option value="">Seleccione</option>
-      {NIVEL_OPS.map(v => <option key={v} value={v}>{NIVEL_LABELS[v]}</option>)}
+      {NIVEL_ACADEMICO_OPTIONS.map((option) => (
+        <option key={option.value} value={option.value}>{option.label}</option>
+      ))}
     </select>
     {hook.showDur && (
       <div className="mt-4">
@@ -204,9 +636,9 @@ const NivelSelect = ({ hook, onClearErrors }) => (
           className={SELECT}
         >
           <option value="">Seleccione estado</option>
-          <option value="completado">Completado</option>
-          <option value="en_proceso">En proceso</option>
-          <option value="incompleto">Incompleto</option>
+          {ESTADO_ESTUDIO_OPTIONS.map((option) => (
+            <option key={option.value} value={option.value}>{option.label}</option>
+          ))}
         </select>
       </div>
     )}
@@ -227,10 +659,11 @@ const NivelSelect = ({ hook, onClearErrors }) => (
 
 export default function Step1Form() {
   const navigate = useNavigate();
+  const location = useLocation();
   const { id: routeEntrevistaId } = useParams();
   const routeMode = routeEntrevistaId ? "lectura" : null;
 
-  const [saved, setSaved]           = useState(() => entrevistaStorage.get());
+  const [saved, setSaved]           = useState(() => readStep1Storage());
   
   // Solo fecha (YYYY-MM-DD) - sin hora
   const [currentDate, setCurrentDate] = useState("");
@@ -246,26 +679,36 @@ export default function Step1Form() {
   const isViewMode = uiMode.isViewMode;
   const modoLectura = uiMode.isReadOnly;
 
-  const [entrevistados, setEntrevistados] = useState(() => {
-    if (saved.entrevistados) return saved.entrevistados.map(e => ({ ...e, id: e.id || Date.now() }));
-    if (saved.entrevistado)  return [{ id: Date.now(), nombre: saved.entrevistado, parentesco: saved.parentesco || "", parentesco_otro: saved.parentesco_otro || "" }];
-    return [{ id: Date.now(), nombre: "", parentesco: "", parentesco_otro: "" }];
-  });
+  const [entrevistados, setEntrevistados] = useState(() =>
+    normalizeEntrevistadosForUi(
+      saved.entrevistados,
+      saved.entrevistado
+        ? {
+            nombre: saved.entrevistado,
+            parentesco: saved.parentesco || "",
+            parentesco_otro: saved.parentesco_otro || "",
+          }
+        : null
+    )
+  );
 
   const [mostrarTutorFields, setMostrarTutorFields] = useState(
-    saved.entrevistados?.some(e => e.parentesco === "tutor") || saved.parentesco === "tutor" || false
+    saved.entrevistados?.some(e => normalizeParentescoValue(e.parentesco) === "tutor")
+      || normalizeParentescoValue(saved.parentesco || "") === "tutor"
+      || false
   );
 
   const madre = useNivelAcademico({ nivel: saved.nivel_madre, duracion: saved.duracion_madre, tipo: saved.tipo_madre });
   const padre = useNivelAcademico({ nivel: saved.nivel_padre, duracion: saved.duracion_padre, tipo: saved.tipo_padre });
   const tutor = useNivelAcademico({ nivel: saved.nivel_tutor, duracion: saved.duracion_tutor, tipo: saved.tipo_tutor });
 
-  const [vinculacion,            setVinculacion]           = useState(saved.vinculacion || "");
+  const [vinculacion,            setVinculacion]           = useState(normalizeVinculacionValue(saved.vinculacion || ""));
   const [especificarVinculacion, setEspecificarVinculacion] = useState(saved.especificar_vinculacion || "");
 
   const clearErrors = () => { if (errores.length) setErrores([]); setErrorApi(""); };
   const handleSavedFieldChange = (field, value) => {
-    setSaved(prev => ({ ...prev, [field]: value }));
+    const nextValue = field === "edad" ? sanitizeEdadInput(value) : value;
+    setSaved(prev => normalizeStep1InterviewData({ ...prev, [field]: nextValue }));
     clearErrors();
   };
 
@@ -279,14 +722,68 @@ export default function Step1Form() {
     setMostrarTutorFields(entrevistados.some(e => e.parentesco === "tutor"));
   }, [entrevistados]);
 
+  useEffect(() => {
+    if (modoLectura) return;
+
+    const current = entrevistaStorage.get();
+    const primerEntrevistado = entrevistados[0] || {};
+    const draftPatch = {
+      fecha: saved.fecha || currentDate,
+      formulario: saved.formulario || "",
+      seccion: saved.seccion || "",
+      nombres: saved.nombres || "",
+      apellidos: saved.apellidos || "",
+      sexo: saved.sexo || "",
+      edad: saved.edad || "",
+      vinculacion,
+      especificar_vinculacion: especificarVinculacion,
+      entrevistado: primerEntrevistado.nombre || "",
+      parentesco: primerEntrevistado.parentesco || "",
+      parentesco_otro: primerEntrevistado.parentesco_otro || "",
+      entrevistados,
+      nivel_madre: madre.nivel,
+      duracion_madre: madre.duracion,
+      tipo_madre: madre.tipo,
+      nivel_padre: padre.nivel,
+      duracion_padre: padre.duracion,
+      tipo_padre: padre.tipo,
+      nivel_tutor: tutor.nivel,
+      duracion_tutor: tutor.duracion,
+      tipo_tutor: tutor.tipo,
+    };
+
+    entrevistaStorage.set(normalizeStep1InterviewData({
+      ...current,
+      ...draftPatch,
+      pagina1: mergeSections(current?.pagina1, draftPatch),
+    }));
+  }, [
+    modoLectura,
+    saved,
+    currentDate,
+    entrevistados,
+    madre.nivel,
+    madre.duracion,
+    madre.tipo,
+    padre.nivel,
+    padre.duracion,
+    padre.tipo,
+    tutor.nivel,
+    tutor.duracion,
+    tutor.tipo,
+    vinculacion,
+    especificarVinculacion,
+  ]);
+
   const handleVinculacionToggle = (valor) => {
     if (modoLectura) return;
-    setVinculacion(v => v === valor ? "" : valor);
-    if (valor !== vinculacion) setEspecificarVinculacion("");
+    const normalizedValue = normalizeVinculacionValue(valor);
+    setVinculacion(v => v === normalizedValue ? "" : normalizedValue);
+    if (normalizedValue !== vinculacion) setEspecificarVinculacion("");
     clearErrors();
   };
 
-  // ── BUSCADOR CON FILTRO DE SEGURIDAD (TOKEN) ─────────────────────────
+  // ���� BUSCADOR CON FILTRO DE SEGURIDAD (TOKEN) ��������������������������������������������������
   useEffect(() => {
     // Si la consulta está vacía, limpiamos resultados
     if (!query.trim()) { 
@@ -337,17 +834,36 @@ export default function Step1Form() {
   }, [query, navigate]);
 
 
-  // ── RESETEAR ESTADOS DEL FORMULARIO ──────────────────────────────────
+  // ���� RESETEAR ESTADOS DEL FORMULARIO ��������������������������������������������������������������������
   const resetEstados = (data = createEmptyInterviewState()) => {
-    const nextData = data && Object.keys(data).length > 0 ? data : createEmptyInterviewState();
-    setEntrevistados(
-      nextData.entrevistados && nextData.entrevistados.length > 0
-        ? nextData.entrevistados.map(e => ({ ...e, id: e.id || Date.now() + Math.random() }))
-        : nextData.entrevistado
-        ? [{ id: Date.now(), nombre: nextData.entrevistado, parentesco: nextData.parentesco || "", parentesco_otro: nextData.parentesco_otro || "" }]
-        : [{ id: Date.now(), nombre: "", parentesco: "", parentesco_otro: "" }]
+    const nextData = normalizeStep1InterviewData(
+      data && Object.keys(data).length > 0 ? data : createEmptyInterviewState()
     );
-    setVinculacion(nextData.vinculacion || "");
+    const nextEntrevistados = normalizeEntrevistadosForUi(
+      nextData.entrevistados,
+      nextData.entrevistado
+        ? {
+            nombre: nextData.entrevistado,
+            parentesco: nextData.parentesco || "",
+            parentesco_otro: nextData.parentesco_otro || "",
+          }
+        : null
+    );
+
+    setEntrevistados(
+      nextEntrevistados
+    );
+    setMostrarTutorFields(nextEntrevistados.some((e) => e.parentesco === "tutor"));
+    madre.onChange(nextData.nivel_madre || "");
+    madre.setDuracion(nextData.duracion_madre || "");
+    madre.setTipo(nextData.tipo_madre || "");
+    padre.onChange(nextData.nivel_padre || "");
+    padre.setDuracion(nextData.duracion_padre || "");
+    padre.setTipo(nextData.tipo_padre || "");
+    tutor.onChange(nextData.nivel_tutor || "");
+    tutor.setDuracion(nextData.duracion_tutor || "");
+    tutor.setTipo(nextData.tipo_tutor || "");
+    setVinculacion(normalizeVinculacionValue(nextData.vinculacion || ""));
     setEspecificarVinculacion(nextData.especificar_vinculacion || "");
     setSaved(nextData);
   };
@@ -396,7 +912,7 @@ export default function Step1Form() {
   };
 
 
-  // ── CARGAR ENTREVISTA EXISTENTE DESDE EL BACKEND ─────────────────────
+  // ���� CARGAR ENTREVISTA EXISTENTE DESDE EL BACKEND ������������������������������������������
   const cargarDesdeBackend = async (itemOrId) => {
     const token = localStorage.getItem("token");
     const entrevistaId = typeof itemOrId === "object" ? getResultadoId(itemOrId) : itemOrId;
@@ -422,7 +938,10 @@ export default function Step1Form() {
         data = await getEntrevista(entrevistaId, token);
       }
 
-      const normalizedForUi = normalizarEntrevista(data);
+      const normalizedIncoming = normalizarEntrevista(data);
+      const incomingUiMode = entrevistaStorage.normalizeUiMode(normalizedIncoming);
+      const existingData = incomingUiMode.isReadOnly ? {} : readStep1Storage();
+      const normalizedForUi = mergeInterviewPreservingStep4(existingData, normalizedIncoming);
       const nextStored = entrevistaStorage.set(normalizedForUi);
       localStorage.setItem("entrevista_id", normalizedForUi.entrevistaId || entrevistaId);
       
@@ -468,8 +987,14 @@ export default function Step1Form() {
     );
 
     const estudiante = flat.estudiante || root.estudiante || {};
-    const respuestaPrincipal = flat.entrevista_respuesta_principal || root.entrevista_respuesta_principal || {};
+    const respuestaPrincipalSource = flat.entrevista_respuesta_principal ?? root.entrevista_respuesta_principal;
+    const respuestaPrincipal = respuestaPrincipalSource || {};
     const respuestaExtra = flat.entrevista_respuesta_extra || root.entrevista_respuesta_extra || {};
+    const hasPersistedStep2 = Boolean(
+      respuestaPrincipalSource
+      && typeof respuestaPrincipalSource === "object"
+      && Object.keys(respuestaPrincipalSource).length > 0
+    );
     const workflowSource = mergeSections(root, payload, flat);
     const participantes = pickArray(
       flat.entrevistados,
@@ -493,7 +1018,7 @@ export default function Step1Form() {
 
     const nivelByRol = (rol) => niveles.find((r) => (r.rol || r.tipo) === rol) || {};
 
-    return {
+    return normalizeStep1InterviewData({
       entrevistaId: flat.entrevistaId || flat.id || root.id || payload?.id,
       modo: flat.modo || payload?.modo || "",
       modo_solicitado: flat.modo_solicitado || payload?.modo_solicitado || "",
@@ -512,28 +1037,53 @@ export default function Step1Form() {
       pagina4: mergeSections(...step4Aliases),
       nombres: flat.nombres || estudiante.nombres || "",
       apellidos: flat.apellidos || estudiante.apellidos || "",
-      sexo: flat.sexo || estudiante?.cat_sexo?.codigo || "",
+      sexo: normalizeSexoValue(
+        pickFirstFilled(flat.sexo, flat.sexo_codigo, flat.sexo_label, flat.sexo_nombre, estudiante?.cat_sexo?.codigo, estudiante?.cat_sexo?.nombre)
+      ),
       edad: flat.edad || estudiante.edad || "",
       fecha: flat.fecha || flat.fecha_entrevista || root.fecha_entrevista || "",
       formulario: flat.formulario || root.formulario || "",
       seccion: flat.seccion || root.seccion || "",
-      vinculacion: flat.vinculacion || root.cat_vinculacion_institucional?.codigo || "",
+      vinculacion: normalizeVinculacionValue(
+        pickFirstFilled(
+          flat.vinculacion,
+          flat.vinculacion_codigo,
+          flat.vinculacion_label,
+          flat.vinculacion_nombre,
+          root.cat_vinculacion_institucional?.codigo,
+          root.cat_vinculacion_institucional?.nombre
+        )
+      ),
       especificar_vinculacion: flat.especificar_vinculacion || root.especificar_vinculacion || "",
-      estado_civil: flat.estado_civil || root.cat_estado_civil?.nombre || "",
+      estado_civil: flat.estado_civil || (hasPersistedStep2 ? (root.cat_estado_civil?.nombre || "") : ""),
       entrevistados: participantes.map((p) => ({
         id: p.id,
         nombre: p.nombre || p.entrevistado || "",
-        parentesco: p.parentesco || p.cat_parentesco?.codigo || "",
+        parentesco: normalizeParentescoValue(
+          pickFirstFilled(p.parentesco, p.parentesco_codigo, p.parentesco_label, p.cat_parentesco?.codigo, p.cat_parentesco?.nombre)
+        ),
         parentesco_otro: p.parentesco_otro || "",
       })),
-      nivel_madre: flat.nivel_madre || nivelByRol("madre")?.cat_nivel_academico?.codigo || "",
-      duracion_madre: flat.duracion_madre || nivelByRol("madre")?.cat_estado_estudio?.codigo || "",
+      nivel_madre: normalizeNivelAcademicoValue(
+        pickFirstFilled(flat.nivel_madre, flat.nivel_madre_codigo, flat.nivel_madre_label, nivelByRol("madre")?.cat_nivel_academico?.codigo, nivelByRol("madre")?.cat_nivel_academico?.nombre)
+      ),
+      duracion_madre: normalizeEstadoEstudioValue(
+        pickFirstFilled(flat.duracion_madre, flat.duracion_madre_codigo, flat.duracion_madre_label, nivelByRol("madre")?.cat_estado_estudio?.codigo, nivelByRol("madre")?.cat_estado_estudio?.nombre)
+      ),
       tipo_madre: flat.tipo_madre || nivelByRol("madre")?.tipo_especifico || "",
-      nivel_padre: flat.nivel_padre || nivelByRol("padre")?.cat_nivel_academico?.codigo || "",
-      duracion_padre: flat.duracion_padre || nivelByRol("padre")?.cat_estado_estudio?.codigo || "",
+      nivel_padre: normalizeNivelAcademicoValue(
+        pickFirstFilled(flat.nivel_padre, flat.nivel_padre_codigo, flat.nivel_padre_label, nivelByRol("padre")?.cat_nivel_academico?.codigo, nivelByRol("padre")?.cat_nivel_academico?.nombre)
+      ),
+      duracion_padre: normalizeEstadoEstudioValue(
+        pickFirstFilled(flat.duracion_padre, flat.duracion_padre_codigo, flat.duracion_padre_label, nivelByRol("padre")?.cat_estado_estudio?.codigo, nivelByRol("padre")?.cat_estado_estudio?.nombre)
+      ),
       tipo_padre: flat.tipo_padre || nivelByRol("padre")?.tipo_especifico || "",
-      nivel_tutor: flat.nivel_tutor || nivelByRol("tutor")?.cat_nivel_academico?.codigo || "",
-      duracion_tutor: flat.duracion_tutor || nivelByRol("tutor")?.cat_estado_estudio?.codigo || "",
+      nivel_tutor: normalizeNivelAcademicoValue(
+        pickFirstFilled(flat.nivel_tutor, flat.nivel_tutor_codigo, flat.nivel_tutor_label, nivelByRol("tutor")?.cat_nivel_academico?.codigo, nivelByRol("tutor")?.cat_nivel_academico?.nombre)
+      ),
+      duracion_tutor: normalizeEstadoEstudioValue(
+        pickFirstFilled(flat.duracion_tutor, flat.duracion_tutor_codigo, flat.duracion_tutor_label, nivelByRol("tutor")?.cat_estado_estudio?.codigo, nivelByRol("tutor")?.cat_estado_estudio?.nombre)
+      ),
       tipo_tutor: flat.tipo_tutor || nivelByRol("tutor")?.tipo_especifico || "",
       conducta: flat.conducta || respuestaPrincipal.conducta || "",
       inconvenientes: flat.inconvenientes || respuestaPrincipal.inconvenientes || "",
@@ -548,8 +1098,30 @@ export default function Step1Form() {
       agresiones: flat.agresiones || respuestaPrincipal.agresiones || "",
       convivencia: flat.convivencia || respuestaPrincipal.convivencia || "",
       motivos: flat.motivos || respuestaPrincipal.motivos_institucion || "",
-      otra_institucion: flat.otra_institucion || toSiNo(respuestaPrincipal.otra_institucion, ""),
-      dificultades: flat.dificultades || respuestaPrincipal.dificultades_otra_institucion || "",
+      otra_institucion: pickFirstFilled(flat.otra_institucion_salesiana, flat.otra_institucion, toSiNo(respuestaPrincipal.otra_institucion, "")),
+      otra_institucion_salesiana: pickFirstFilled(flat.otra_institucion_salesiana, flat.otra_institucion, toSiNo(respuestaPrincipal.otra_institucion, "")),
+      dificultades: pickFirstFilled(
+        flat.institucion_salesiana_especificar,
+        flat.institucion_salesiana_detalle,
+        flat.institucion_salesiana,
+        flat.dificultades,
+        respuestaPrincipal.dificultades_otra_institucion
+      ),
+      institucion_salesiana: pickFirstFilled(
+        flat.institucion_salesiana,
+        flat.institucion_salesiana_especificar,
+        flat.institucion_salesiana_detalle,
+        flat.dificultades,
+        respuestaPrincipal.dificultades_otra_institucion
+      ),
+      institucion_salesiana_especificar: pickFirstFilled(
+        flat.institucion_salesiana_especificar,
+        flat.institucion_salesiana,
+        flat.institucion_salesiana_detalle,
+        flat.dificultades,
+        respuestaPrincipal.dificultades_otra_institucion
+      ),
+      pregunta_12_texto: flat.pregunta_12_texto || "12. ¿El estudiante viene de otra institución salesiana?",
       estudiante_descr: flat.estudiante_descr || respuestaPrincipal.descripcion_estudiante || "",
       repetido_curso: flat.repetido_curso || toSiNo(respuestaPrincipal.repitencia_sobreedad, ""),
       repetido: flat.repetido || respuestaPrincipal.repitencia_sobreedad || "",
@@ -562,7 +1134,9 @@ export default function Step1Form() {
       entrevistador: flat.entrevistador || root.cat_entrevistador?.nombre || "",
       telefonos: telefonos.map((t) => ({
         numero: t.numero || "",
-        dueno: t.dueno || t.cat_dueno_telefono?.nombre || "",
+        dueno: normalizeTelefonoOwnerValue(
+          pickFirstFilled(t.dueno, t.dueno_codigo, t.dueno_label, t.cat_dueno_telefono?.nombre, t.cat_dueno_telefono?.codigo)
+        ) || t.dueno || t.cat_dueno_telefono?.nombre || "",
       })),
       condicion_salud: flat.condicion_salud || toSiNo(respuestaExtra.condicion_salud, ""),
       condicion_salud_detalle: flat.condicion_salud_detalle || respuestaExtra.condicion_salud_detalle || "",
@@ -584,7 +1158,9 @@ export default function Step1Form() {
       hermanos_exalumnos_si_no: flat.hermanos_exalumnos_si_no || toSiNo(respuestaExtra.hermanos_exalumnos_si_no, ""),
       hermanos: hermanos.map((h) => ({
         nombre: h.nombre || "",
-        taller: h.taller || h.cat_taller?.codigo || "",
+        taller: normalizeTallerValue(
+          pickFirstFilled(h.taller, h.taller_codigo, h.taller_label, h.cat_taller?.codigo, h.cat_taller?.nombre)
+        ) || h.taller || h.cat_taller?.codigo || "",
         anio: h.anio?.toString() || h.anio_graduacion?.toString() || "",
         tipo: h.tipo || h.tipo_parentesco || "hermano",
         otro_especifico: h.otro_especifico || "",
@@ -604,7 +1180,7 @@ export default function Step1Form() {
           ...(workflowSource.workflow || {}),
         },
       }),
-    };
+    });
   };
 
   useEffect(() => {
@@ -612,10 +1188,26 @@ export default function Step1Form() {
     cargarDesdeBackend(routeEntrevistaId);
   }, [routeEntrevistaId, routeMode]);
 
+  useEffect(() => {
+    if (routeEntrevistaId) return;
+
+    if (location.pathname === "/entrevistas/nueva") {
+      entrevistaStorage.clearAll();
+      resetEstados(createEmptyInterviewState());
+      return;
+    }
+
+    const stored = readStep1Storage();
+    if (stored?.entrevistaId || stored?.id) {
+      localStorage.setItem("entrevista_id", stored.entrevistaId || stored.id);
+    }
+    resetEstados(stored);
+  }, [routeEntrevistaId, location.pathname]);
+
   const handleNombreChange     = (i, v) => { const a = [...entrevistados]; a[i].nombre = v; setEntrevistados(a); clearErrors(); };
-  const handleParentescoChange = (i, v) => { const a = [...entrevistados]; a[i].parentesco = v; setEntrevistados(a); clearErrors(); };
+  const handleParentescoChange = (i, v) => { const a = [...entrevistados]; a[i].parentesco = normalizeParentescoValue(v); setEntrevistados(a); clearErrors(); };
   const handleOtroChange       = (i, v) => { const a = [...entrevistados]; a[i].parentesco_otro = v; setEntrevistados(a); clearErrors(); };
-  const addEntrevistado    = () => setEntrevistados([...entrevistados, { id: Date.now(), nombre: "", parentesco: "", parentesco_otro: "" }]);
+  const addEntrevistado    = () => setEntrevistados([...entrevistados, createEmptyEntrevistado()]);
   const removeEntrevistado = (i) => { if (entrevistados.length > 1) setEntrevistados(entrevistados.filter((_, j) => j !== i)); };
 
   const validar = (form) => {
@@ -657,7 +1249,7 @@ export default function Step1Form() {
 
     const payload = {
       ...Object.fromEntries(form.entries()),
-      fecha: currentDate,   // ← Solo la fecha (YYYY-MM-DD)
+      fecha: currentDate,   // � � Solo la fecha (YYYY-MM-DD)
       entrevistados,
       nivel_madre:  madre.nivel, duracion_madre: madre.duracion, tipo_madre: madre.tipo,
       nivel_padre:  padre.nivel, duracion_padre: padre.duracion, tipo_padre: padre.tipo,
@@ -692,8 +1284,12 @@ export default function Step1Form() {
       }
 
       const { entrevista } = await res.json();
-      const mergedInterview = {
-        ...existingData,
+      const currentInterviewId = String(existingData?.entrevistaId || existingData?.id || "");
+      const nextInterviewId = String(entrevista.id || "");
+      const baseData = !currentInterviewId || currentInterviewId !== nextInterviewId
+        ? clearLaterStepDrafts(existingData)
+        : existingData;
+      const mergedInterview = mergeInterviewPreservingStep4(baseData, {
         ...payload,
         entrevistaId: entrevista.id,
         modo: "editar",
@@ -709,7 +1305,7 @@ export default function Step1Form() {
           }).workflow,
           ...(entrevista.workflow || {}),
         },
-      };
+      });
 
       localStorage.setItem("entrevista_id", entrevista.id);
       const nextStored = entrevistaStorage.set(mergedInterview);
@@ -761,8 +1357,11 @@ export default function Step1Form() {
       const entrevista = response?.entrevista || response?.data || response;
       const normalizedResponse = normalizarEntrevista(response);
       const workflow = entrevistaStorage.getWorkflow(normalizedResponse);
-      const mergedInterview = {
-        ...existingData,
+      const nextInterviewId = String(normalizedResponse.entrevistaId || entrevista.id || entrevistaId || "");
+      const currentInterviewId = String(existingData?.entrevistaId || existingData?.id || "");
+      const shouldResetLaterSteps = !isUpdatingExisting || !currentInterviewId || currentInterviewId !== nextInterviewId;
+      const baseData = shouldResetLaterSteps ? clearLaterStepDrafts(existingData) : existingData;
+      const mergedInterview = mergeInterviewPreservingStep4(baseData, {
         ...payload,
         ...normalizedResponse,
         entrevistaId: normalizedResponse.entrevistaId || entrevista.id || entrevistaId,
@@ -782,7 +1381,7 @@ export default function Step1Form() {
           ...(entrevista.workflow || {}),
           solo_lectura: false,
         },
-      };
+      });
 
       localStorage.setItem("entrevista_id", mergedInterview.entrevistaId);
       const nextStored = entrevistaStorage.set(mergedInterview);
@@ -790,7 +1389,7 @@ export default function Step1Form() {
       navigate("/paso2");
     } catch (err) {
       if (err.status === 401) {
-        setErrorApi("SesiÃ³n expirada. Por favor, vuelve a loguearte.");
+        setErrorApi("SesiÒ³n expirada. Por favor, vuelve a loguearte.");
         return;
       }
       setErrorApi(err.message);
@@ -1018,6 +1617,11 @@ export default function Step1Form() {
                   placeholder="0"
                   className={INPUT}
                   type="number"
+                  min="1"
+                  max="120"
+                  step="1"
+                  inputMode="numeric"
+                  onWheel={e => e.currentTarget.blur()}
                   onChange={e => handleSavedFieldChange("edad", e.target.value)}
                 />
               </div>
@@ -1053,12 +1657,9 @@ export default function Step1Form() {
                       className={SELECT}
                     >
                       <option value="">Seleccione relación</option>
-                      <option value="madre">Madre</option>
-                      <option value="padre">Padre</option>
-                      <option value="madrastra">Madrastra</option>
-                      <option value="padrastro">Padrastro</option>
-                      <option value="tutor">Tutor Legal</option>
-                      <option value="otro">Otro</option>
+                      {PARENTESCO_OPTIONS.map((option) => (
+                        <option key={option.value} value={option.value}>{option.label}</option>
+                      ))}
                     </select>
                     {ent.parentesco === "otro" && (
                       <div className="mt-4">
@@ -1125,7 +1726,7 @@ export default function Step1Form() {
                 <div className="max-w-md">
                   <NivelSelect hook={tutor} onClearErrors={clearErrors} />
                 </div>
-                <p className="mt-2 text-xs text-slate-500 italic">Campo opcional — solo aplica si el entrevistado es el tutor legal</p>
+                <p className="mt-2 text-xs text-slate-500 italic">Campo opcional - solo aplica si el entrevistado es el tutor legal</p>
               </div>
             )}
           </div>
@@ -1136,15 +1737,9 @@ export default function Step1Form() {
               <span className="material-symbols-outlined text-2xl" style={{ color: P }}>link</span>
               <h2 className="text-xl font-semibold text-slate-800">Vinculación Institucional</h2>
             </div>
-            <p className="text-sm text-slate-600 mb-4">Indicar si proviene de alguna obra salesiana:</p>
+            <p className="text-sm text-slate-600 mb-4">Indicar si proviene de alguna obra salesiana (opcional):</p>
             <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
-              {[
-                { value: "oratorio",   label: "Oratorio" },
-                { value: "centro",     label: "Centro Juvenil" },
-                { value: "cooperador", label: "SSCC", subtitle: "Salesiano cooperador" },
-                { value: "traslado",   label: "Traslado" },
-                { value: "exalumno",   label: "Exalumno" },
-              ].map(item => (
+              {VINCULACION_OPTIONS.map((item) => (
                 <div 
                   key={item.value} 
                   onClick={() => handleVinculacionToggle(item.value)}
@@ -1166,10 +1761,10 @@ export default function Step1Form() {
                     </div>
                     <span className="text-sm font-bold" style={{ color: vinculacion === item.value ? P : "#475569" }}>{item.label}</span>
                   </div>
-                  {item.subtitle && (
+                  {item.value === "cooperador" && (
                     <span className="text-[10px] leading-tight uppercase tracking-tighter mt-1"
                       style={{ color: vinculacion === item.value ? P : "#94a3b8", opacity: 0.8 }}>
-                      {item.subtitle}
+                      Salesiano cooperador
                     </span>
                   )}
                 </div>
@@ -1177,7 +1772,7 @@ export default function Step1Form() {
             </div>
             {vinculacion && !modoLectura && (
               <p className="mt-3 text-[10px] text-slate-400 italic animate-pulse">
-                * Haz clic de nuevo en <strong>{vinculacion}</strong> para quitar la selección.
+                * Haz clic de nuevo en <strong>{VINCULACION_OPTIONS.find((option) => option.value === vinculacion)?.label || vinculacion}</strong> para quitar la selección.
               </p>
             )}
             {vinculacion && (
@@ -1210,7 +1805,7 @@ export default function Step1Form() {
               </div>
               <div className="flex-1">
                 <p className="text-red-900 text-sm font-bold mb-2">
-                  Atención requerida — Falta{errores.length > 1 ? "n" : ""} {errores.length} campo{errores.length > 1 ? "s" : ""} por completar:
+                  Atención requerida - Falta{errores.length > 1 ? "n" : ""} {errores.length} campo{errores.length > 1 ? "s" : ""} por completar:
                 </p>
                 <ul className="space-y-1">
                   {errores.map((e, i) => (

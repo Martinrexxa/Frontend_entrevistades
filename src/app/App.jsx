@@ -25,6 +25,10 @@ function App() {
         element={estaAutenticado ? <EntrevistaStep1 /> : <Navigate to="/login" />}
       />
       <Route
+        path="/entrevistas/nueva"
+        element={estaAutenticado ? <EntrevistaStep1 /> : <Navigate to="/login" />}
+      />
+      <Route
         path="/entrevistas/:id"
         element={estaAutenticado ? <EntrevistaStep1 /> : <Navigate to="/login" />}
       />

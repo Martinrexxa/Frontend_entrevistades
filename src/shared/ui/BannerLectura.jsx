@@ -1,4 +1,5 @@
 import { useNavigate } from "react-router-dom";
+import { entrevistaStorage } from "../lib/entrevistaStorage";
 
 /**
  * Banner de modo lectura reutilizable.
@@ -19,7 +20,10 @@ export default function BannerLectura({ modoLectura }) {
       </div>
       <button
         type="button"
-        onClick={() => { localStorage.removeItem("entrevista_modo_lectura"); navigate("/"); }}
+        onClick={() => {
+          entrevistaStorage.clearAll();
+          navigate("/", { replace: true });
+        }}
         className="flex-shrink-0 text-xs font-semibold text-amber-700 border border-amber-300 bg-white hover:bg-amber-100 px-4 py-2 rounded-lg transition-all"
       >
         Salir
